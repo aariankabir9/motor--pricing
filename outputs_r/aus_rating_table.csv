@@ -1,0 +1,29 @@
+"factor","level","freq_rel","sev_rel","rel"
+"DrivAge","Youngest",1.2621,1.392,1.7569
+"DrivAge","Young",1.108,1.049,1.1623
+"DrivAge","Working",1.0313,1.0562,1.0892
+"DrivAge","Older working",1,1,1
+"DrivAge","Old",0.8327,0.9024,0.7514
+"DrivAge","Oldest",0.818,1.0039,0.8212
+"VehValue_b","<=10k",0.9017,1,0.9017
+"VehValue_b","10-15k",1,1,1
+"VehValue_b","15-20k",1.0683,1,1.0683
+"VehValue_b","20-25k",1.1897,1,1.1897
+"VehValue_b","25-35k",1.1662,1,1.1662
+"VehValue_b","35k+",1.1479,1,1.1479
+"VehBody","Coupe",1.3947,1.4761,2.0588
+"VehBody","Hardtop",1.0464,1.0959,1.1468
+"VehBody","Hatchback",1.0061,1.1818,1.189
+"VehBody","Minibus",0.8908,1.3069,1.1642
+"VehBody","Other",1.4583,0.5085,0.7415
+"VehBody","Panel van",0.8868,0.6626,0.5876
+"VehBody","Sedan",1,1,1
+"VehBody","Station wagon",0.97,1.036,1.0049
+"VehBody","Truck",0.8816,1.4187,1.2507
+"VehBody","Utility",0.7728,1.1878,0.9179
+"VehAge","youngest cars",1,0.8676,0.8676
+"VehAge","young cars",1,0.9458,0.9458
+"VehAge","old cars",1,1,1
+"VehAge","oldest cars",1,1.1331,1.1331
+"Gender","Female",1,1,1
+"Gender","Male",1,1.1365,1.1365

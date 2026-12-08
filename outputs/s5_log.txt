@@ -1,0 +1,83 @@
+Base frequency 0.0507 x base severity EUR 1,641 x large-loss loading 1.299 = EUR 108.11
+Calibration factor 1.0017 -> base rate EUR 108.29 per policy-year
+train: predicted cost EUR 47.61m vs actual EUR 47.61m | average pure premium EUR 166
+test: predicted cost EUR 11.88m vs actual EUR 12.30m | average pure premium EUR 166
+
+RATING TABLE (base rate EUR 108.29; base bands = 1.000)
+    factor                       level  freq_rel  sev_rel   rel
+   DrivAge                       18-20     1.204    1.596 1.921
+   DrivAge                       21-22     0.858    1.245 1.068
+   DrivAge                       23-25     0.689    0.974 0.671
+   DrivAge                       26-29     0.577    1.095 0.632
+   DrivAge                       30-39     0.691    1.065 0.736
+   DrivAge                       40-49     1.000    1.000 1.000
+   DrivAge                       50-59     1.009    1.037 1.047
+   DrivAge                       60-69     0.933    1.002 0.935
+   DrivAge                         70+     0.980    1.224 1.200
+    VehAge                           0     0.964    1.080 1.041
+    VehAge                         1-5     1.000    1.000 1.000
+    VehAge                        6-12     0.989    0.951 0.941
+    VehAge                       13-17     0.793    0.918 0.727
+    VehAge                         18+     0.603    0.818 0.493
+  VehPower                           4     0.908    1.000 0.908
+  VehPower                           5     0.955    1.000 0.955
+  VehPower                           6     1.000    1.000 1.000
+  VehPower                           7     1.001    1.000 1.001
+  VehPower                           8     1.036    1.000 1.036
+  VehPower                        9-10     1.142    1.000 1.142
+  VehPower                         11+     1.233    1.000 1.233
+BonusMalus                          50     1.000    1.000 1.000
+BonusMalus                       51-55     1.380    1.000 1.380
+BonusMalus                       56-60     1.796    1.000 1.796
+BonusMalus                       61-70     2.593    1.000 2.593
+BonusMalus                       71-80     2.427    1.000 2.427
+BonusMalus                       81-90     2.562    1.000 2.562
+BonusMalus                      91-100     3.933    1.000 3.933
+BonusMalus                        101+     7.816    1.000 7.816
+      Area                           A     0.860    1.067 0.917
+      Area                           B     0.929    1.002 0.931
+      Area                           C     1.000    1.000 1.000
+      Area                           D     1.141    1.055 1.204
+      Area                           E     1.241    1.072 1.330
+      Area                           F     1.280    0.774 0.990
+  VehBrand                          B1     1.000    1.000 1.000
+  VehBrand                         B10     1.005    1.000 1.005
+  VehBrand                         B11     1.138    1.000 1.138
+  VehBrand                         B12     0.768    1.000 0.768
+  VehBrand                         B13     1.016    1.000 1.016
+  VehBrand                         B14     0.802    1.000 0.802
+  VehBrand                          B2     1.009    1.000 1.009
+  VehBrand                          B3     1.047    1.000 1.047
+  VehBrand                          B4     1.010    1.000 1.010
+  VehBrand                          B5     1.081    1.000 1.081
+  VehBrand                          B6     1.040    1.000 1.040
+    VehGas                      Diesel     1.158    1.000 1.158
+    VehGas                     Regular     1.000    1.000 1.000
+    Region                   Aquitaine     1.088    1.000 1.088
+    Region             Basse-Normandie     1.004    1.000 1.004
+    Region                   Bourgogne     0.987    1.000 0.987
+    Region                    Bretagne     1.016    1.000 1.016
+    Region                      Centre     1.000    1.000 1.000
+    Region               Ile-de-France     1.011    1.000 1.011
+    Region        Languedoc-Roussillon     1.045    1.000 1.045
+    Region                    Lorraine     0.940    1.000 0.940
+    Region               Midi-Pyrenees     0.806    1.000 0.806
+    Region          Nord-Pas-de-Calais     1.019    1.000 1.019
+    Region                       Other     1.106    1.000 1.106
+    Region            Pays-de-la-Loire     1.043    1.000 1.043
+    Region            Poitou-Charentes     1.049    1.000 1.049
+    Region Provence-Alpes-Cotes-D'Azur     1.131    1.000 1.131
+    Region                 Rhone-Alpes     1.227    1.000 1.227
+
+Spread of each factor (highest / lowest relativity):
+factor
+VehGas        1.16
+VehPower      1.36
+Area          1.45
+VehBrand      1.48
+Region        1.52
+VehAge        2.11
+DrivAge       3.04
+BonusMalus    7.82
+
+Example: base policy EUR 108 | 18-20, BM 91-100, area E, power 9-10 EUR 1,242

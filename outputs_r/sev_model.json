@@ -1,0 +1,12 @@
+{
+  "base_sev": 1496.89164208071,
+  "base": {
+    "DrivAge": "40-49",
+    "BonusMalus": "50",
+    "Area": "C",
+    "Region": "Centre"
+  },
+  "factors": ["DrivAge", "BonusMalus", "Area", "Region"],
+  "cap": 50000,
+  "loading": 1.3440126362681
+}

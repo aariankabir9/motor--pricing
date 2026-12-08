@@ -1,0 +1,24 @@
+{
+ "base_freq": 0.05071140700471717,
+ "base": {
+  "DrivAge": "40-49",
+  "VehAge": "1-5",
+  "VehPower": "6",
+  "BonusMalus": "50",
+  "Area": "C",
+  "VehBrand": "B1",
+  "VehGas": "Regular",
+  "Region": "Centre"
+ },
+ "factors": [
+  "DrivAge",
+  "VehAge",
+  "VehPower",
+  "BonusMalus",
+  "Area",
+  "VehBrand",
+  "VehGas",
+  "Region"
+ ],
+ "dispersion": 1.56024342573868
+}

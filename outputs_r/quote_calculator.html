@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motor Quote Calculator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a rating worksheet. Inputs on the left, the price and its build-up on the right,
+   every number traceable to a band and a relativity. */
+:root {
+  --bg: #f4f5f7; --panel: #ffffff; --ink: #14171f; --muted: #5b6270; --line: #dfe2e8;
+  --accent: #2456c9; --accent-soft: #e6edfb; --up: #b4462f; --down: #2c7a55;
+  --display: "IBM Plex Serif", Georgia, serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151b; --panel: #1b1f27; --ink: #e9ecf2; --muted: #9aa3b2; --line: #2c323d;
+    --accent: #7ea2f5; --accent-soft: #233150; --up: #e58a72; --down: #6cc79a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1b1f27; --ink: #e9ecf2; --muted: #9aa3b2; --line: #2c323d;
+  --accent: #7ea2f5; --accent-soft: #233150; --up: #e58a72; --down: #6cc79a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 40px; display: grid; gap: 20px; }
+header h1 { font: 600 28px/1.2 var(--display); margin: 0 0 6px; text-wrap: balance; }
+header p { margin: 0; color: var(--muted); max-width: 70ch; }
+.grid { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; gap: 20px; align-items: start; }
+@media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+.panel h2 { font: 600 13px/1 var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 14px; }
+form { display: grid; gap: 12px; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+label { display: grid; gap: 4px; font-size: 13px; font-weight: 500; }
+label small { color: var(--muted); font-weight: 400; }
+input, select { font: 15px var(--body); color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 7px 9px; width: 100%; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+button { font: 500 13px var(--body); color: var(--accent); background: var(--accent-soft); border: 0;
+  border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+button:hover { filter: brightness(.96); }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+@media (max-width: 600px) { .tiles { grid-template-columns: 1fr 1fr; } }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.tile.main { border-color: var(--accent); background: var(--accent-soft); }
+.tile .k { font-size: 12px; color: var(--muted); }
+.tile .v { font: 500 24px/1.2 var(--mono); font-variant-numeric: tabular-nums; margin-top: 4px; }
+.tile .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th { font-size: 12px; font-weight: 500; color: var(--muted); }
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+td.num { font-family: var(--mono); font-size: 14px; }
+td.bar { width: 34%; min-width: 140px; }
+.barbox { position: relative; height: 12px; }
+.barbox .mid { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--muted); }
+.barbox .b { position: absolute; top: 0; height: 12px; border-radius: 3px; }
+.up { color: var(--up); } .down { color: var(--down); }
+tfoot td { font-weight: 600; border-bottom: 0; }
+.note { color: var(--muted); font-size: 13px; margin: 12px 0 0; max-width: 75ch; }
+.formula { font-family: var(--mono); font-size: 13px; background: var(--bg); border-radius: 6px; padding: 10px 12px; margin-top: 12px; overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Motor TPL quote calculator</h1>
+    <p>Prices a French motor third-party liability policy from the GLM rating table fitted on 678k policies (freMTPL2).
+      Change any detail and the price, and the effect of each rating factor, update straight away.</p>
+  </header>
+
+  <div class="grid">
+    <section class="panel" aria-labelledby="in-h">
+      <h2 id="in-h">Policy details</h2>
+      <div class="presets" style="margin-bottom:14px">
+        <button type="button" id="p1">Experienced driver</button>
+        <button type="button" id="p2">Young driver, new licence</button>
+        <button type="button" id="p3">Driver with a recent claim</button>
+      </div>
+      <form id="f">
+        <div class="row2">
+          <label for="DrivAge">Driver age <input id="DrivAge" type="number" min="18" max="100" value="45"></label>
+          <label for="BonusMalus">Bonus-malus <input id="BonusMalus" type="number" min="50" max="230" value="50"></label>
+        </div>
+        <small style="color:var(--muted);font-size:12px;margin-top:-6px">Bonus-malus: 50 is the best record. New drivers start at 100; each claim-free year takes 5% off, each claim adds 25%.</small>
+        <div class="row2">
+          <label for="VehAge">Vehicle age (years) <input id="VehAge" type="number" min="0" max="100" value="3"></label>
+          <label for="VehPower">Vehicle power <input id="VehPower" type="number" min="4" max="15" value="6"></label>
+        </div>
+        <label for="Area">Area <small>(population density)</small>
+          <select id="Area">
+            <option value="A">A: most rural</option><option value="B">B</option>
+            <option value="C" selected>C</option><option value="D">D</option>
+            <option value="E">E</option><option value="F">F: most urban</option>
+          </select></label>
+        <div class="row2">
+          <label for="VehBrand">Vehicle brand <select id="VehBrand"></select></label>
+          <label for="VehGas">Fuel <select id="VehGas"><option value="Regular">Petrol</option><option value="Diesel">Diesel</option></select></label>
+        </div>
+        <label for="Region">Region <select id="Region"></select></label>
+        <div class="row2">
+          <label for="exp">Expense ratio (%) <input id="exp" type="number" min="0" max="60" step="1" value="25"></label>
+          <label for="prof">Profit margin (%) <input id="prof" type="number" min="0" max="30" step="1" value="5"></label>
+        </div>
+      </form>
+    </section>
+
+    <section style="display:grid;gap:20px" aria-live="polite">
+      <div class="tiles">
+        <div class="tile main"><div class="k">Price (loaded premium)</div><div class="v" id="t-price">-</div><div class="s" id="t-load">-</div></div>
+        <div class="tile"><div class="k">Pure premium</div><div class="v" id="t-pp">-</div><div class="s" id="t-avg">-</div></div>
+        <div class="tile"><div class="k">Expected claims / year</div><div class="v" id="t-freq">-</div><div class="s" id="t-every">-</div></div>
+        <div class="tile"><div class="k">Expected cost per claim</div><div class="v" id="t-sev">-</div><div class="s">incl. large-loss loading</div></div>
+      </div>
+
+      <div class="panel">
+        <h2>How the price is built</h2>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Rating factor</th><th>Band</th><th>Freq &times;</th><th>Sev &times;</th><th>Relativity</th><th>Effect</th><th>Relativity (log scale, 0.25&times; to 4&times;)</th></tr></thead>
+            <tbody id="tb"></tbody>
+            <tfoot>
+              <tr><td>Pure premium</td><td></td><td></td><td></td><td class="num" id="f-rel"></td><td class="num" id="f-pp"></td><td></td></tr>
+            </tfoot>
+          </table>
+        </div>
+        <div class="formula" id="formula"></div>
+        <p class="note">Each band's relativity multiplies the base rate (the price for a policy in every base band, marked *). It combines the frequency model (Poisson GLM) and the severity model (Gamma GLM). "Effect" is the euro change at each step, applied in table order. Loaded price = pure premium / (1 &minus; expense ratio &minus; profit margin).</p>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+const RT = {"base_rate":103.6825,"base_freq":0.05145,"large_loss_loading":1.344,"calibration":1.0017,"base":{"DrivAge":"40-49","VehAge":"1-5","VehPower":"6","BonusMalus":"50","Area":"C","VehBrand":"B1","VehGas":"Regular","Region":"Centre"},"factors":["DrivAge","VehAge","VehPower","BonusMalus","Area","VehBrand","VehGas","Region"],"table":{"Area":{"A":0.9234,"B":1.0117,"C":1,"D":1.2298,"E":1.3148,"F":0.9922},"BonusMalus":{"50":1,"51-55":1.584,"56-60":1.818,"61-70":2.5445,"71-80":2.9675,"81-90":2.8074,"91-100":4.692,"101+":8.4844},"DrivAge":{"18-20":1.6336,"21-22":0.9335,"23-25":0.6149,"26-29":0.5841,"30-39":0.7007,"40-49":1,"50-59":1.0743,"60-69":0.9507,"70+":1.2468},"Region":{"Aquitaine":1.1055,"Basse-Normandie":1.1409,"Bourgogne":1.0201,"Bretagne":1.0727,"Centre":1,"Ile-de-France":0.9693,"Languedoc-Roussillon":1.1001,"Lorraine":0.9534,"Midi-Pyrenees":0.6648,"Nord-Pas-de-Calais":1.012,"Other":1.0336,"Pays-de-la-Loire":0.924,"Poitou-Charentes":1.0033,"Provence-Alpes-Cotes-D'Azur":1.3547,"Rhone-Alpes":1.2012},"VehAge":{"0":0.9572,"1-5":1,"6-12":0.982,"13-17":0.7836,"18+":0.6045},"VehBrand":{"B1":1,"B10":1.0006,"B11":1.2307,"B12":0.7707,"B13":1.038,"B14":0.8663,"B2":1.0097,"B3":1.0563,"B4":1.0426,"B5":1.0914,"B6":1.0191},"VehGas":{"Diesel":1.1674,"Regular":1},"VehPower":{"4":0.909,"5":0.9611,"6":1,"7":0.9729,"8":0.9948,"9-10":1.1344,"11+":1.2053}},"detail":{"Area":{"A":[0.8542,1.081],"B":[0.9414,1.0746],"C":[1,1],"D":[1.1444,1.0746],"E":[1.2137,1.0833],"F":[1.311,0.7568]},"BonusMalus":{"50":[1,1],"51-55":[1.4259,1.1108],"56-60":[1.8399,0.9881],"61-70":[2.6223,0.9703],"71-80":[2.4556,1.2085],"81-90":[2.6272,1.0686],"91-100":[3.9887,1.1763],"101+":[7.8256,1.0842]},"DrivAge":{"18-20":[1.1774,1.3875],"21-22":[0.869,1.0743],"23-25":[0.6826,0.9008],"26-29":[0.5782,1.0102],"30-39":[0.6825,1.0267],"40-49":[1,1],"50-59":[1.0178,1.0556],"60-69":[0.9401,1.0113],"70+":[1.0001,1.2467]},"Region":{"Aquitaine":[1.0477,1.0552],"Basse-Normandie":[0.9675,1.1793],"Bourgogne":[0.962,1.0604],"Bretagne":[1.0015,1.0711],"Centre":[1,1],"Ile-de-France":[0.9895,0.9796],"Languedoc-Roussillon":[0.9817,1.1206],"Lorraine":[0.899,1.0604],"Midi-Pyrenees":[0.7945,0.8368],"Nord-Pas-de-Calais":[1.0029,1.0091],"Other":[1.0941,0.9447],"Pays-de-la-Loire":[1.0525,0.8779],"Poitou-Charentes":[1.0403,0.9644],"Provence-Alpes-Cotes-D'Azur":[1.1328,1.1959],"Rhone-Alpes":[1.2149,0.9887]},"VehAge":{"0":[0.9572,1],"1-5":[1,1],"6-12":[0.982,1],"13-17":[0.7836,1],"18+":[0.6045,1]},"VehBrand":{"B1":[1,1],"B10":[1.0006,1],"B11":[1.2307,1],"B12":[0.7707,1],"B13":[1.038,1],"B14":[0.8663,1],"B2":[1.0097,1],"B3":[1.0563,1],"B4":[1.0426,1],"B5":[1.0914,1],"B6":[1.0191,1]},"VehGas":{"Diesel":[1.1674,1],"Regular":[1,1]},"VehPower":{"4":[0.909,1],"5":[0.9611,1],"6":[1,1],"7":[0.9729,1],"8":[0.9948,1],"9-10":[1.1344,1],"11+":[1.2053,1]}}};
+const BANDS = {
+  DrivAge: [[17,20,22,25,29,39,49,59,69,120],["18-20","21-22","23-25","26-29","30-39","40-49","50-59","60-69","70+"]],
+  VehAge: [[-1,0,5,12,17,120],["0","1-5","6-12","13-17","18+"]],
+  VehPower: [[3,4,5,6,7,8,10,20],["4","5","6","7","8","9-10","11+"]],
+  BonusMalus: [[49,50,55,60,70,80,90,100,250],["50","51-55","56-60","61-70","71-80","81-90","91-100","101+"]]
+};
+const SMALL = ["Franche-Comte","Champagne-Ardenne","Alsace","Corse","Auvergne","Limousin","Haute-Normandie","Picardie"];
+const REGIONS = ["Alsace","Aquitaine","Auvergne","Basse-Normandie","Bourgogne","Bretagne","Centre","Champagne-Ardenne","Corse","Franche-Comte","Haute-Normandie","Ile-de-France","Languedoc-Roussillon","Limousin","Lorraine","Midi-Pyrenees","Nord-Pas-de-Calais","Pays-de-la-Loire","Picardie","Poitou-Charentes","Provence-Alpes-Cotes-D'Azur","Rhone-Alpes"];
+const LABEL = {DrivAge:"Driver age",VehAge:"Vehicle age",VehPower:"Vehicle power",BonusMalus:"Bonus-malus",Area:"Area",VehBrand:"Vehicle brand",VehGas:"Fuel",Region:"Region"};
+const AVG_PP = 174.05;
+const $ = id => document.getElementById(id);
+const eur = (v, d = 0) => "€" + v.toLocaleString("en-AU", {minimumFractionDigits: d, maximumFractionDigits: d});
+
+$("Region").innerHTML = REGIONS.map(r => `<option ${r === "Centre" ? "selected" : ""}>${r}</option>`).join("");
+const brands = Object.keys(RT.table.VehBrand).sort((a, b) => +a.slice(1) - +b.slice(1));
+$("VehBrand").innerHTML = brands.map(b => `<option ${b === "B1" ? "selected" : ""}>${b}</option>`).join("");
+
+function band(f, x) {
+  const [e, l] = BANDS[f];
+  for (let i = 0; i < l.length; i++) if (x > e[i] && x <= e[i + 1]) return l[i];
+  return x <= e[0] ? l[0] : l[l.length - 1];
+}
+
+function calc() {
+  const v = id => $(id).value;
+  const b = {
+    DrivAge: band("DrivAge", +v("DrivAge")), VehAge: band("VehAge", +v("VehAge")),
+    VehPower: band("VehPower", +v("VehPower")), BonusMalus: band("BonusMalus", +v("BonusMalus")),
+    Area: v("Area"), VehBrand: v("VehBrand"), VehGas: v("VehGas"),
+    Region: SMALL.includes(v("Region")) ? "Other" : v("Region")
+  };
+  let price = RT.base_rate, freq = RT.base_freq, relAll = 1, rows = "";
+  for (const f of RT.factors) {
+    const rel = RT.table[f][b[f]], [fr, sr] = RT.detail[f][b[f]], eff = price * (rel - 1);
+    price *= rel; freq *= fr; relAll *= rel;
+    const pos = Math.max(-1, Math.min(1, Math.log(rel) / Math.log(4)));   // -1..1 on log scale
+    const left = pos < 0 ? 50 + pos * 50 : 50, width = Math.abs(pos) * 50;
+    const col = rel > 1.0005 ? "var(--up)" : rel < 0.9995 ? "var(--down)" : "var(--muted)";
+    rows += `<tr><td>${LABEL[f]}</td><td>${b[f]}${b[f] === RT.base[f] ? " *" : ""}</td>
+      <td class="num">${fr.toFixed(3)}</td><td class="num">${sr.toFixed(3)}</td>
+      <td class="num">${rel.toFixed(3)}</td>
+      <td class="num ${eff > 0.005 ? "up" : eff < -0.005 ? "down" : ""}">${eff >= 0 ? "+" : "−"}${eur(Math.abs(eff), 2)}</td>
+      <td class="bar"><div class="barbox"><div class="mid"></div><div class="b" style="left:${left}%;width:${width}%;background:${col}"></div></div></td></tr>`;
+  }
+  const e = (+v("exp") || 0) / 100, p = (+v("prof") || 0) / 100, ok = e + p < 0.95;
+  const loaded = ok ? price / (1 - e - p) : NaN;
+  $("tb").innerHTML = rows;
+  $("f-rel").textContent = relAll.toFixed(3);
+  $("f-pp").textContent = eur(price, 2);
+  $("t-price").textContent = ok ? eur(loaded) : "check %";
+  $("t-load").textContent = ok ? `pure premium / ${(1 - e - p).toFixed(2)}` : "expenses + profit must be under 95%";
+  $("t-pp").textContent = eur(price);
+  $("t-avg").textContent = `${(price / AVG_PP).toFixed(2)}× portfolio average (${eur(AVG_PP)})`;
+  $("t-freq").textContent = freq.toFixed(3);
+  $("t-every").textContent = `about 1 claim every ${Math.round(1 / freq)} years`;
+  $("t-sev").textContent = eur(price / freq);
+  $("formula").textContent = `${eur(RT.base_rate, 2)} base rate × ${relAll.toFixed(3)} = ${eur(price, 2)} pure premium` +
+    (ok ? `  →  / (1 − ${e.toFixed(2)} − ${p.toFixed(2)}) = ${eur(loaded, 2)} price` : "");
+}
+
+const PRESETS = {
+  p1: {DrivAge: 45, BonusMalus: 50, VehAge: 3, VehPower: 6, Area: "C", VehBrand: "B1", VehGas: "Regular", Region: "Centre"},
+  p2: {DrivAge: 19, BonusMalus: 100, VehAge: 8, VehPower: 10, Area: "E", VehBrand: "B3", VehGas: "Diesel", Region: "Rhone-Alpes"},
+  p3: {DrivAge: 38, BonusMalus: 62, VehAge: 6, VehPower: 7, Area: "D", VehBrand: "B2", VehGas: "Diesel", Region: "Ile-de-France"}
+};
+for (const id in PRESETS) $(id).addEventListener("click", () => {
+  for (const [k, val] of Object.entries(PRESETS[id])) $(k).value = val;
+  calc();
+});
+$("f").addEventListener("input", calc);
+$("f").addEventListener("submit", ev => ev.preventDefault());
+calc();
+</script>
+</body>
+</html>

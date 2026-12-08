@@ -1,0 +1,26 @@
+# A tibble: 1 x 8
+  policies exposure claims frequency total_cost_m mean_claim median_claim
+     <int>    <dbl>  <dbl>     <dbl>        <dbl>      <dbl>        <dbl>
+1   677991  358483.  26444    0.0738         59.9      2266.         1172
+  largest_claim
+          <dbl>
+1      4075401.
+ClaimNb
+     0      1      2      3      4      5      6      8      9     11     16 
+653047  23571   1298     62      5      2      1      1      1      2      1 
+    Min.  1st Qu.   Median     Mean  3rd Qu.     Max. 
+0.002732 0.180000 0.490000 0.528743 0.990000 2.010000 
+# A tibble: 1 x 3
+  exposure_over_1yr count_mismatches amounts_without_policy
+              <int>            <int>                  <int>
+1              1224                0                      0
+   10%    25%    50%    75%    90%    95%    99%  99.9% 
+   197    686   1172   1212   2768   4765  16451 152223 
+# A tibble: 2 x 3
+  largest_pct n_claims share_of_cost
+        <dbl>    <dbl>         <dbl>
+1         0.1       26         0.214
+2         1        264         0.380
+
+   1204 1128.12    1172    1128     602 
+   4792    3056    2071     831     433 

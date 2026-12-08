@@ -1,0 +1,24 @@
+Policies 677,991 | claims 26,405 | claim records 26,444
+
+Train vs test (should look alike):
+          Exposure  ClaimNb    ClaimCost    freq  avg_claim
+Set                                                        
+test    71601.5684     5387  12298263.72  0.0752  2282.9522
+train  286741.9270    21018  47610952.78  0.0733  2265.2466
+
+Exposure ('000 yrs) / claims per band, train - checking for thin bands:
+  DrivAge    18-20: 2k/497 | 21-22: 3k/519 | 23-25: 8k/905 | 26-29: 18k/1464 | 30-39: 66k/4552 | 40-49: 70k/5229 | 50-59: 64k/4460 | 60-69: 32k/1963 | 70+: 24k/1429
+  VehAge     0: 13k/930 | 1-5: 107k/7863 | 6-12: 107k/8609 | 13-17: 47k/3060 | 18+: 12k/556
+  VehPower   4: 48k/3133 | 5: 54k/4024 | 6: 66k/5056 | 7: 62k/4483 | 8: 18k/1322 | 9-10: 25k/1932 | 11+: 13k/1068
+  BonusMalus 50: 180k/9244 | 51-55: 20k/1273 | 56-60: 19k/1526 | 61-70: 21k/2490 | 71-80: 21k/2218 | 81-90: 12k/1351 | 91-100: 11k/1901 | 101+: 3k/1015
+  Area       A: 50k/2677 | B: 34k/2087 | C: 84k/5644 | D: 62k/5100 | E: 51k/4902 | F: 7k/608
+  VehBrand   B1: 76k/5456 | B10: 8k/609 | B11: 6k/509 | B12: 52k/3335 | B13: 5k/423 | B14: 2k/102 | B2: 76k/5454 | B3: 23k/1922 | B4: 11k/879 | B5: 16k/1324 | B6: 13k/1005
+  VehGas     Diesel: 136k/10672 | Regular: 150k/10346
+  Region     Aquitaine: 11k/848 | Basse-Normandie: 5k/364 | Bourgogne: 4k/263 | Bretagne: 22k/1490 | Centre: 82k/5131 | Ile-de-France: 24k/2050 | Languedoc-Roussillon: 12k/846 | Lorraine: 6k/380 | Midi-Pyrenees: 6k/299 | Nord-Pas-de-Calais: 9k/733 | Other: 13k/975 | Pays-de-la-Loire: 18k/1265 | Poitou-Charentes: 9k/629 | Provence-Alpes-Cotes-D'Azur: 29k/2367 | Rhone-Alpes: 36k/3378
+
+Most related factor pairs (Cramer's V):
+Area      Region        0.32
+VehPower  VehGas        0.30
+DrivAge   BonusMalus    0.28
+VehAge    VehBrand      0.25
+VehPower  VehBrand      0.18

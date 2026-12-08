@@ -1,0 +1,44 @@
+Cap (EUR)  | claims above | share of claims | share of cost above the cap
+    10,000 |          382 |           1.81% | 34.5%
+    20,000 |          160 |           0.76% | 29.4%
+    50,000 |           67 |           0.32% | 23.0%
+   100,000 |           31 |           0.15% | 18.3%
+   200,000 |           17 |           0.08% | 13.5%
+
+Cap at EUR 50,000: 67 claims capped | mean claim EUR 2,261 -> EUR 1,740 capped | large-loss loading 1.299
+  drop VehBrand (p = 0.89)
+  drop VehGas (p = 0.76)
+  drop Region (p = 0.26)
+  drop VehPower (p = 0.10)
+  drop BonusMalus (p = 0.13)
+Kept: ['DrivAge', 'VehAge', 'Area'] | base severity (capped) EUR 1,561 | dispersion 4.73
+Final F-tests:
+ factor  params deviance_drop p_value
+DrivAge       8         172.1 1.5e-05
+   Area       5          65.6 1.7e-02
+ VehAge       4          45.4 4.8e-02
+
+Severity relativities:
+ factor level   rel    lo    hi
+DrivAge 18-20 1.596 1.306 1.951
+DrivAge 21-22 1.245 1.023 1.515
+DrivAge 23-25 0.974 0.835 1.135
+DrivAge 26-29 1.095 0.965 1.242
+DrivAge 30-39 1.065 0.977 1.162
+DrivAge 40-49 1.000 1.000 1.000
+DrivAge 50-59 1.037 0.951 1.131
+DrivAge 60-69 1.002 0.895 1.122
+DrivAge   70+ 1.224 1.078 1.391
+ VehAge     0 1.135 0.980 1.316
+ VehAge   1-5 1.051 0.983 1.124
+ VehAge  6-12 1.000 1.000 1.000
+ VehAge 13-17 0.964 0.882 1.055
+ VehAge   18+ 0.860 0.713 1.036
+   Area     A 1.067 0.965 1.179
+   Area     B 1.002 0.898 1.118
+   Area     C 1.000 1.000 1.000
+   Area     D 1.055 0.972 1.146
+   Area     E 1.072 0.986 1.165
+   Area     F 0.774 0.645 0.929
+train: average capped claim actual EUR 1,740 vs predicted EUR 1,740 | uncapped actual EUR 2,261 vs predicted x loading EUR 2,261
+test: average capped claim actual EUR 1,809 vs predicted EUR 1,740 | uncapped actual EUR 2,283 vs predicted x loading EUR 2,260

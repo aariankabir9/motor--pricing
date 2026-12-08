@@ -1,0 +1,88 @@
+base_freq  base_sev   loading base_rate 
+   0.0514 1496.8916    1.3440  103.5057 
+calibration   base_rate 
+     1.0017    103.6825 
+# A tibble: 2 x 4
+  Set   predicted_cost_m actual_cost_m average_pure_premium
+  <chr>            <dbl>         <dbl>                <dbl>
+1 test              12.5          10.1                 174.
+2 train             49.9          49.9                 174.
+# A tibble: 63 x 5
+   factor     level                       freq_rel sev_rel   rel
+   <chr>      <chr>                          <dbl>   <dbl> <dbl>
+ 1 DrivAge    18-20                          1.18    1.39  1.63 
+ 2 DrivAge    21-22                          0.869   1.07  0.934
+ 3 DrivAge    23-25                          0.683   0.901 0.615
+ 4 DrivAge    26-29                          0.578   1.01  0.584
+ 5 DrivAge    30-39                          0.682   1.03  0.701
+ 6 DrivAge    40-49                          1       1     1    
+ 7 DrivAge    50-59                          1.02    1.06  1.07 
+ 8 DrivAge    60-69                          0.94    1.01  0.951
+ 9 DrivAge    70+                            1       1.25  1.25 
+10 VehAge     0                              0.957   1     0.957
+11 VehAge     1-5                            1       1     1    
+12 VehAge     6-12                           0.982   1     0.982
+13 VehAge     13-17                          0.784   1     0.784
+14 VehAge     18+                            0.605   1     0.605
+15 VehPower   4                              0.909   1     0.909
+16 VehPower   5                              0.961   1     0.961
+17 VehPower   6                              1       1     1    
+18 VehPower   7                              0.973   1     0.973
+19 VehPower   8                              0.995   1     0.995
+20 VehPower   9-10                           1.13    1     1.13 
+21 VehPower   11+                            1.20    1     1.20 
+22 BonusMalus 50                             1       1     1    
+23 BonusMalus 51-55                          1.43    1.11  1.58 
+24 BonusMalus 56-60                          1.84    0.988 1.82 
+25 BonusMalus 61-70                          2.62    0.97  2.54 
+26 BonusMalus 71-80                          2.46    1.21  2.97 
+27 BonusMalus 81-90                          2.63    1.07  2.81 
+28 BonusMalus 91-100                         3.99    1.18  4.69 
+29 BonusMalus 101+                           7.83    1.08  8.48 
+30 Area       A                              0.854   1.08  0.923
+31 Area       B                              0.941   1.08  1.01 
+32 Area       C                              1       1     1    
+33 Area       D                              1.14    1.08  1.23 
+34 Area       E                              1.21    1.08  1.32 
+35 Area       F                              1.31    0.757 0.992
+36 VehBrand   B1                             1       1     1    
+37 VehBrand   B10                            1.00    1     1.00 
+38 VehBrand   B11                            1.23    1     1.23 
+39 VehBrand   B12                            0.771   1     0.771
+40 VehBrand   B13                            1.04    1     1.04 
+41 VehBrand   B14                            0.866   1     0.866
+42 VehBrand   B2                             1.01    1     1.01 
+43 VehBrand   B3                             1.06    1     1.06 
+44 VehBrand   B4                             1.04    1     1.04 
+45 VehBrand   B5                             1.09    1     1.09 
+46 VehBrand   B6                             1.02    1     1.02 
+47 VehGas     Diesel                         1.17    1     1.17 
+48 VehGas     Regular                        1       1     1    
+49 Region     Aquitaine                      1.05    1.06  1.11 
+50 Region     Basse-Normandie                0.967   1.18  1.14 
+51 Region     Bourgogne                      0.962   1.06  1.02 
+52 Region     Bretagne                       1.00    1.07  1.07 
+53 Region     Centre                         1       1     1    
+54 Region     Ile-de-France                  0.989   0.98  0.969
+55 Region     Languedoc-Roussillon           0.982   1.12  1.1  
+56 Region     Lorraine                       0.899   1.06  0.953
+57 Region     Midi-Pyrenees                  0.794   0.837 0.665
+58 Region     Nord-Pas-de-Calais             1.00    1.01  1.01 
+59 Region     Other                          1.09    0.945 1.03 
+60 Region     Pays-de-la-Loire               1.05    0.878 0.924
+61 Region     Poitou-Charentes               1.04    0.964 1.00 
+62 Region     Provence-Alpes-Cotes-D'Azur    1.13    1.20  1.36 
+63 Region     Rhone-Alpes                    1.22    0.989 1.20 
+# A tibble: 8 x 2
+  factor     spread
+  <chr>       <dbl>
+1 VehGas       1.17
+2 VehPower     1.33
+3 Area         1.42
+4 VehBrand     1.60
+5 VehAge       1.65
+6 Region       2.04
+7 DrivAge      2.80
+8 BonusMalus   8.48
+ base_policy young_driver 
+      103.68      1185.32 

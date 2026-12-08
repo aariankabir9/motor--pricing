@@ -1,0 +1,15 @@
+{
+ "base_sev": 1561.080607794846,
+ "base": {
+  "DrivAge": "40-49",
+  "VehAge": "6-12",
+  "Area": "C"
+ },
+ "factors": [
+  "DrivAge",
+  "VehAge",
+  "Area"
+ ],
+ "cap": 50000,
+ "loading": 1.2992322201806572
+}

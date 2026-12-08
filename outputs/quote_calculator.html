@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Car insurance quote · YBM Insurance (demo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@600;700&family=Public+Sans:wght@400;500;600&display=swap">
+<style>
+  :root {
+    --brand: #12324f;   /* deep navy */
+    --accent: #00777a;  /* teal, for the price */
+    --ink: #1c2530;
+    --muted: #4f5b67;
+    --line: #dde2e7;
+    --edge: #75818d;    /* input borders */
+    --card: #f5f7f9;
+    --good: #2e7d4f;
+    --bad: #c2410c;
+    --radius: 8px;
+    --body: 'Public Sans', Arial, sans-serif;
+    --head: 'Jost', 'Public Sans', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 var(--body); color: var(--ink); background: #fff;
+         font-variant-numeric: tabular-nums; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* Header */
+  .top { background: var(--brand); color: #fff; }
+  .top .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+  .logo { display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none;
+          font: 700 22px var(--head); }
+  .logo:focus-visible { outline-color: #fff; }
+  .tag { font-size: 14px; color: #d3dee8; }
+
+  h1 { font: 700 clamp(28px, 5vw, 40px)/1.15 var(--head); color: var(--brand); margin: 32px 0 24px; }
+  h2 { font: 600 20px var(--head); color: var(--brand); margin: 0; }
+
+  /* Two columns: inputs left, price right */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 32px; align-items: start; }
+  .side { position: sticky; top: 20px; }
+
+  /* Input groups */
+  fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin: 0 0 20px; }
+  legend { float: left; width: 100%; padding: 0; margin-bottom: 16px; font: 600 20px var(--head); color: var(--brand); }
+  .fields { clear: both; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .label-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; min-height: 26px; }
+  label { font-weight: 600; }
+  input[type=number], select { width: 100%; height: 44px; padding: 0 12px; font: inherit; color: inherit;
+         background: #fff; border: 1px solid var(--edge); border-radius: var(--radius); }
+  .chip { margin-left: auto; padding: 1px 8px; border-radius: 999px; font-size: 13px; font-weight: 500;
+          color: var(--brand); background: #e6edf3; white-space: nowrap; }
+  .help { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+  .invalid input { border: 2px solid var(--bad); }
+  .invalid .help { color: var(--bad); }
+  .info { width: 24px; height: 24px; padding: 0; border: 1.5px solid var(--brand); border-radius: 50%;
+          background: #fff; color: var(--brand); font: 600 13px var(--body); cursor: pointer; }
+  .info[aria-expanded=true] { background: var(--brand); color: #fff; }
+  .info-text { margin: 10px 0 0; padding: 12px; font-size: 14px; background: var(--card);
+               border: 1px solid var(--line); border-radius: var(--radius); }
+
+  /* Price card */
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+  .price-card { background: #fff; border-top: 4px solid var(--brand); box-shadow: 0 1px 2px rgba(18, 50, 79, .06); }
+  .eyebrow { margin: 0; font: 600 13px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .price { margin: 6px 0 0; font: 700 44px/1.1 var(--head); color: var(--accent); }
+  .price small { font: 500 16px var(--body); color: var(--muted); }
+  .monthly { margin: 2px 0 16px; }
+  dl { margin: 0; border-top: 1px solid var(--line); }
+  dl div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  dt small { display: block; font-size: 13px; color: var(--muted); }
+  dd { margin: 0; font-weight: 600; text-align: right; }
+  .note { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+
+  /* What drives price */
+  .drivers { margin-top: 16px; }
+  .drivers .help { margin-top: 2px; }
+  .toggle { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; font-weight: 500; }
+  .toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--brand); }
+  .drivers ol { list-style: none; margin: 8px 0 0; padding: 0; }
+  .drivers li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .drivers li:last-child { border-bottom: 0; }
+  .row-top { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
+  .band, .split { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .band { margin-left: 4px; }
+  .split { display: none; margin-top: 4px; }
+  .show-split .split { display: block; }
+  .mult.up { color: var(--bad); }
+  .mult.down { color: var(--good); }
+  .mult.flat { color: var(--muted); }
+  /* Bar centred on x1.0: grows right (orange) above 1, left (green) below 1 */
+  .bar { position: relative; height: 8px; margin-top: 6px; background: #e6eaee; border-radius: 4px; }
+  .bar::before { content: ""; position: absolute; left: calc(50% - 1px); top: -3px; bottom: -3px; width: 2px; background: var(--edge); }
+  .bar span { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+  .bar .up { left: 50%; background: var(--bad); }
+  .bar .down { right: 50%; background: var(--good); }
+
+  /* Price pinned to the bottom on small screens */
+  .mobile-bar { display: none; position: fixed; left: 0; right: 0; bottom: 0; align-items: baseline; gap: 8px;
+                padding: 10px 20px; background: #fff; border-top: 1px solid var(--line); }
+  .mobile-bar strong { font: 700 24px var(--head); color: var(--accent); }
+  .mobile-bar span:last-child { margin-left: auto; color: var(--muted); }
+
+  footer { margin-top: 40px; padding: 20px 0 32px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+  footer p { margin: 0 0 4px; }
+
+  @media (max-width: 899px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .side { position: static; }
+    .mobile-bar { display: flex; }
+    body { padding-bottom: 64px; }
+  }
+  @media (max-width: 560px) {
+    .wrap { padding: 0 16px; }
+    fieldset, .card { padding: 16px; }
+    .fields { grid-template-columns: minmax(0, 1fr); }
+    .price { font-size: 40px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="#">
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+        <rect width="28" height="28" rx="8" fill="#2bb3a8"/>
+        <path d="M5 17c3-4 6-4 9 0s6 4 9 0" stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+      </svg>
+      YBM Insurance
+    </a>
+    <span class="tag">Car insurance · demo</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Your car insurance quote</h1>
+
+  <div class="layout">
+    <form id="form" novalidate>
+      <fieldset><legend>About the driver</legend><div class="fields" id="driver"></div></fieldset>
+      <fieldset><legend>About the car</legend><div class="fields" id="car"></div></fieldset>
+    </form>
+
+    <aside class="side">
+      <section class="card price-card" aria-labelledby="price-title">
+        <h2 class="eyebrow" id="price-title">Your price</h2>
+        <p class="price" aria-live="polite"><span id="price">—</span> <small>per year</small></p>
+        <p class="monthly">or <span id="monthly">—</span> a month</p>
+        <dl>
+          <div><dt>Pure premium <small>Expected claim cost per year</small></dt><dd id="pure">—</dd></div>
+          <div><dt>vs average policy <small id="avg-note"></small></dt><dd id="vs-avg">—</dd></div>
+        </dl>
+        <p class="note" id="price-note"></p>
+      </section>
+
+      <section class="card drivers" id="drivers" aria-labelledby="drivers-title">
+        <h2 id="drivers-title">What drives price</h2>
+        <p class="help">Each factor multiplies the base price. Below ×1 lowers it, above ×1 raises it.</p>
+        <label class="toggle"><input type="checkbox" id="split"> Show frequency × severity split</label>
+        <ol id="rows"></ol>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<div class="mobile-bar" aria-hidden="true">
+  <span>Your price</span><strong id="m-price">—</strong><span id="m-month"></span>
+</div>
+
+<footer>
+  <div class="wrap">
+    <p>Educational pricing model built on public French motor data (freMTPL2). Not a real insurance quote.</p>
+    <p>YBM Insurance is a made-up brand.</p>
+  </div>
+</footer>
+
+<script>
+const RT = {"base_rate": 108.2912, "base_freq": 0.05071, "base": {"DrivAge": "40-49", "VehAge": "1-5", "VehPower": "6", "BonusMalus": "50", "Area": "C", "VehBrand": "B1", "VehGas": "Regular", "Region": "Centre"}, "factors": ["DrivAge", "VehAge", "VehPower", "BonusMalus", "Area", "VehBrand", "VehGas", "Region"], "table": {"DrivAge": {"18-20": 1.9207, "21-22": 1.0676, "23-25": 0.6706, "26-29": 0.6323, "30-39": 0.7363, "40-49": 1.0, "50-59": 1.047, "60-69": 0.935, "70+": 1.1996}, "VehAge": {"0": 1.0414, "1-5": 1.0, "6-12": 0.9412, "13-17": 0.7272, "18+": 0.4933}, "VehPower": {"4": 0.9076, "5": 0.9549, "6": 1.0, "7": 1.0012, "8": 1.0357, "9-10": 1.1418, "11+": 1.2328}, "BonusMalus": {"50": 1.0, "51-55": 1.38, "56-60": 1.7961, "61-70": 2.5928, "71-80": 2.4267, "81-90": 2.5619, "91-100": 3.9332, "101+": 7.8156}, "Area": {"A": 0.9174, "B": 0.9314, "C": 1.0, "D": 1.2041, "E": 1.3297, "F": 0.9899}, "VehBrand": {"B1": 1.0, "B10": 1.005, "B11": 1.1385, "B12": 0.7677, "B13": 1.0159, "B14": 0.8023, "B2": 1.0092, "B3": 1.0473, "B4": 1.0096, "B5": 1.0811, "B6": 1.0403}, "VehGas": {"Diesel": 1.1582, "Regular": 1.0}, "Region": {"Aquitaine": 1.0877, "Basse-Normandie": 1.0038, "Bourgogne": 0.9866, "Bretagne": 1.0164, "Centre": 1.0, "Ile-de-France": 1.0113, "Languedoc-Roussillon": 1.0448, "Lorraine": 0.9399, "Midi-Pyrenees": 0.8059, "Nord-Pas-de-Calais": 1.019, "Other": 1.1064, "Pays-de-la-Loire": 1.0426, "Poitou-Charentes": 1.0486, "Provence-Alpes-Cotes-D'Azur": 1.1315, "Rhone-Alpes": 1.2266}}, "detail": {"DrivAge": {"18-20": [1.2035, 1.5959], "21-22": [0.8578, 1.2446], "23-25": [0.6888, 0.9735], "26-29": [0.5774, 1.095], "30-39": [0.6912, 1.0653], "40-49": [1.0, 1.0], "50-59": [1.0092, 1.0375], "60-69": [0.9329, 1.0022], "70+": [0.9797, 1.2244]}, "VehAge": {"0": [0.964, 1.0803], "1-5": [1.0, 1.0], "6-12": [0.9893, 0.9514], "13-17": [0.7926, 0.9175], "18+": [0.603, 0.818]}, "VehPower": {"4": [0.9076, 1.0], "5": [0.9549, 1.0], "6": [1.0, 1.0], "7": [1.0012, 1.0], "8": [1.0357, 1.0], "9-10": [1.1418, 1.0], "11+": [1.2328, 1.0]}, "BonusMalus": {"50": [1.0, 1.0], "51-55": [1.38, 1.0], "56-60": [1.7961, 1.0], "61-70": [2.5928, 1.0], "71-80": [2.4267, 1.0], "81-90": [2.5619, 1.0], "91-100": [3.9332, 1.0], "101+": [7.8156, 1.0]}, "Area": {"A": [0.86, 1.0667], "B": [0.9294, 1.0022], "C": [1.0, 1.0], "D": [1.1409, 1.0554], "E": [1.2407, 1.0717], "F": [1.2796, 0.7736]}, "VehBrand": {"B1": [1.0, 1.0], "B10": [1.005, 1.0], "B11": [1.1385, 1.0], "B12": [0.7677, 1.0], "B13": [1.0159, 1.0], "B14": [0.8023, 1.0], "B2": [1.0092, 1.0], "B3": [1.0473, 1.0], "B4": [1.0096, 1.0], "B5": [1.0811, 1.0], "B6": [1.0403, 1.0]}, "VehGas": {"Diesel": [1.1582, 1.0], "Regular": [1.0, 1.0]}, "Region": {"Aquitaine": [1.0877, 1.0], "Basse-Normandie": [1.0038, 1.0], "Bourgogne": [0.9866, 1.0], "Bretagne": [1.0164, 1.0], "Centre": [1.0, 1.0], "Ile-de-France": [1.0113, 1.0], "Languedoc-Roussillon": [1.0448, 1.0], "Lorraine": [0.9399, 1.0], "Midi-Pyrenees": [0.8059, 1.0], "Nord-Pas-de-Calais": [1.019, 1.0], "Other": [1.1064, 1.0], "Pays-de-la-Loire": [1.0426, 1.0], "Poitou-Charentes": [1.0486, 1.0], "Provence-Alpes-Cotes-D'Azur": [1.1315, 1.0], "Rhone-Alpes": [1.2266, 1.0]}}};     // rating table written by Stage 7
+const AVG = 166.04;   // average pure premium across the portfolio (EUR)
+const EXPENSES = 0.25, PROFIT = 0.05;
+
+// Banding copied from band() in Python. Each band is [upper edge, label]; the upper edge is included.
+const BANDS = {
+  DrivAge: [[20, "18-20"], [22, "21-22"], [25, "23-25"], [29, "26-29"], [39, "30-39"],
+            [49, "40-49"], [59, "50-59"], [69, "60-69"], [120, "70+"]],
+  VehAge: [[0, "0"], [5, "1-5"], [12, "6-12"], [17, "13-17"], [120, "18+"]],
+  VehPower: [[4, "4"], [5, "5"], [6, "6"], [7, "7"], [8, "8"], [10, "9-10"], [20, "11+"]],
+  BonusMalus: [[50, "50"], [55, "51-55"], [60, "56-60"], [70, "61-70"], [80, "71-80"],
+               [90, "81-90"], [100, "91-100"], [250, "101+"]],
+};
+const SMALL_REGIONS = ["Franche-Comte", "Champagne-Ardenne", "Alsace", "Corse",
+                       "Auvergne", "Limousin", "Haute-Normandie", "Picardie"];
+
+// Inputs. Number inputs have min/max; the rest are dropdowns built from RT.table.
+// help is one line of text, or a function of the current value.
+const FIELDS = [
+  { id: "DrivAge", group: "driver", label: "Driver age", min: 18, max: 100, value: 45,
+    help: "Age of the main driver." },
+  { id: "BonusMalus", group: "driver", label: "Bonus-malus score", min: 50, max: 230, value: 50,
+    help: x => x === 50 ? "Best record" : x < 100 ? "Building a clean record"
+             : x === 100 ? "New driver / starting level" : "Recent claims",
+    info: "France's no-claim score. New drivers start at 100. Each claim-free year multiplies it by 0.95, " +
+          "down to a floor of 50 after about 13 years. Each at-fault claim multiplies it by 1.25. " +
+          "Below 100 is a discount (bonus) and above 100 is a penalty (malus). It works like an Australian " +
+          "no-claim bonus, but as a number. It is the biggest driver of price in this model: about 7.8× " +
+          "between the best and worst band." },
+  { id: "Region", group: "driver", label: "Region", help: "Region of France where the car is kept." },
+  { id: "Area", group: "driver", label: "Area type", help: "A = rural, F = dense city." },
+  { id: "VehAge", group: "car", label: "Car age (years)", min: 0, max: 50, value: 3,
+    help: "0 = brand new." },
+  { id: "VehPower", group: "car", label: "Vehicle power", min: 4, max: 15, value: 6,
+    help: x => x <= 5 ? "Small city car" : x <= 7 ? "Typical hatch or sedan"
+             : x <= 10 ? "Larger or sporty car" : "High performance",
+    info: "The French tax-power rating of the car (chevaux fiscaux). It is based on engine power and " +
+          "emissions, not true horsepower. Higher means a more powerful car. As a rough guide: 4–5 small " +
+          "city car, 6–7 typical hatch or sedan, 8–10 larger or sporty car, 11+ high performance." },
+  { id: "VehBrand", group: "car", label: "Car brand", help: "Brands are coded in the data (B1 to B14)." },
+  { id: "VehGas", group: "car", label: "Fuel", help: "Regular means petrol." },
+];
+
+const $ = id => document.getElementById(id);
+const round4 = x => Math.round(x * 1e4) / 1e4;
+const eur = x => "€" + x.toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const NAMES = Object.fromEntries(FIELDS.map(f => [f.id, f.label]));
+const EFFECT = { up: "raises your price", down: "lowers your price", flat: "no effect" };
+// Bars use a log scale, so ×0.5 and ×2 are the same length. The widest relativity fills half the bar.
+const MAX_LOG = Math.max(...Object.values(RT.table).flatMap(Object.values).map(r => Math.abs(Math.log(r))));
+
+// Raw input -> band, exactly like band() in Python
+function toBand(id, value) {
+  if (BANDS[id]) return BANDS[id].find(([upper]) => value <= upper)[1];
+  if (id === "Region" && SMALL_REGIONS.includes(value)) return "Other";
+  return value;
+}
+
+// Same steps as quote() in Python
+function quote(bands) {
+  let product = 1;
+  for (const f of RT.factors) product *= round4(RT.table[f][bands[f]]);
+  const purePremium = round4(RT.base_rate) * product;
+  return { purePremium, price: purePremium / (1 - EXPENSES - PROFIT) };
+}
+
+// Dropdown options come from the rating table. Small regions are listed by name and priced as "Other".
+function options(id) {
+  let keys = Object.keys(RT.table[id]);
+  if (id === "Region") keys = keys.filter(k => k !== "Other").concat(SMALL_REGIONS);
+  return keys.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+}
+
+function buildForm() {
+  for (const f of FIELDS) {
+    const numeric = f.min !== undefined;
+    const describedBy = `${f.id}-help` + (numeric ? ` ${f.id}-band` : "");
+    const control = numeric
+      ? `<input type="number" id="${f.id}" min="${f.min}" max="${f.max}" step="1" value="${f.value}"
+           inputmode="numeric" aria-describedby="${describedBy}">`
+      : `<select id="${f.id}" aria-describedby="${describedBy}">` + options(f.id).map(o =>
+          `<option${o === RT.base[f.id] ? " selected" : ""}>${o}</option>`).join("") + `</select>`;
+    const info = f.info ? `<button type="button" class="info" aria-expanded="false" aria-controls="${f.id}-info">
+           <span aria-hidden="true">i</span><span class="sr">About ${f.label.toLowerCase()}</span></button>` : "";
+    $(f.group).insertAdjacentHTML("beforeend", `
+      <div class="field" id="${f.id}-field">
+        <div class="label-row"><label for="${f.id}">${f.label}</label>${info}
+          ${numeric ? `<span class="chip" id="${f.id}-band"></span>` : ""}</div>
+        ${control}
+        <p class="help" id="${f.id}-help"></p>
+        ${f.info ? `<p class="info-text" id="${f.id}-info" hidden>${f.info}</p>` : ""}
+      </div>`);
+  }
+}
+
+// Read every input, show its band, and price the policy if all inputs are valid
+function update() {
+  const bands = {};
+  let valid = true;
+  for (const f of FIELDS) {
+    const el = $(f.id), numeric = f.min !== undefined;
+    const value = numeric ? el.valueAsNumber : el.value;
+    const ok = !numeric || (value >= f.min && value <= f.max);
+    valid = valid && ok;
+    if (ok) bands[f.id] = toBand(f.id, value);
+    $(f.id + "-field").classList.toggle("invalid", !ok);
+    el.setAttribute("aria-invalid", !ok);
+    $(f.id + "-help").textContent = !ok ? `Enter a number from ${f.min} to ${f.max}.`
+      : typeof f.help === "function" ? f.help(value) : f.help;
+    if (numeric) $(f.id + "-band").textContent = ok ? "Band " + bands[f.id] : "";
+  }
+  render(valid ? quote(bands) : null, bands);
+}
+
+function render(q, bands) {
+  const pct = q && Math.round((q.purePremium / AVG - 1) * 100);
+  $("price").textContent = $("m-price").textContent = q ? eur(q.price) : "—";
+  $("monthly").textContent = q ? eur(q.price / 12) : "—";
+  $("m-month").textContent = q ? eur(q.price / 12) + " a month" : "";
+  $("pure").textContent = q ? eur(q.purePremium) : "—";
+  $("vs-avg").textContent = !q ? "—" : pct === 0 ? "About average"
+    : `${Math.abs(pct).toLocaleString("en-AU")}% ${pct > 0 ? "above" : "below"}`;
+  $("rows").innerHTML = q ? breakdown(bands) : "<li>Fix the highlighted details to see your price.</li>";
+}
+
+// One row per factor, sorted by how far its multiplier is from ×1 (on the same log scale as the bars)
+function breakdown(bands) {
+  return RT.factors
+    .map(f => ({ f, band: bands[f], rel: round4(RT.table[f][bands[f]]), split: RT.detail[f][bands[f]] }))
+    .sort((a, b) => Math.abs(Math.log(b.rel)) - Math.abs(Math.log(a.rel)))
+    .map(({ f, band, rel, split }) => {
+      const dir = rel > 1 ? "up" : rel < 1 ? "down" : "flat";
+      const width = Math.min(Math.abs(Math.log(rel)) / MAX_LOG, 1) * 50;
+      return `<li>
+        <div class="row-top"><span>${NAMES[f]} <span class="band">${band}</span></span>
+          <span class="mult ${dir}">×${rel.toFixed(2)}<span class="sr">, ${EFFECT[dir]}</span></span></div>
+        <div class="bar" aria-hidden="true"><span class="${dir}" style="width:${width}%"></span></div>
+        <div class="split">Claim frequency ×${split[0].toFixed(2)} · Claim size ×${split[1].toFixed(2)}</div>
+      </li>`;
+    }).join("");
+}
+
+buildForm();
+$("avg-note").textContent = `Average pure premium ${eur(AVG)}`;
+$("price-note").textContent = `Price = pure premium ÷ ${(1 - EXPENSES - PROFIT).toFixed(2)}, ` +
+  `which adds ${EXPENSES * 100}% for expenses and ${PROFIT * 100}% for profit.`;
+$("form").addEventListener("input", update);
+$("split").addEventListener("change", e => $("drivers").classList.toggle("show-split", e.target.checked));
+document.addEventListener("click", e => {
+  const btn = e.target.closest(".info");
+  if (!btn) return;
+  const open = btn.getAttribute("aria-expanded") !== "true";
+  btn.setAttribute("aria-expanded", open);
+  $(btn.getAttribute("aria-controls")).hidden = !open;
+});
+update();
+</script>
+</body>
+</html>

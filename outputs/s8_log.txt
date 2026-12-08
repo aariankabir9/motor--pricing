@@ -1,0 +1,48 @@
+Policies 67,856 | exposure 31,801 | claims 4,937 | frequency 0.155 | average claim AUD 1,887
+  drop Gender (p = 0.25)
+  drop VehAge (p = 0.20)
+
+FREQUENCY kept ['DrivAge', 'VehValue_b', 'VehBody'] | base 0.1515/yr | dispersion 1.36
+    factor  params deviance_drop p_value
+   DrivAge       5          58.8 3.3e-08
+VehValue_b       5          34.5 1.2e-04
+   VehBody       9          29.8 9.3e-03
+  drop VehValue_b (p = 0.75)
+  drop VehAge (p = 0.10)
+  drop VehBody (p = 0.06)
+
+SEVERITY kept ['DrivAge', 'Gender'] | cap AUD 15,000 | large-loss loading 1.054
+ factor  params deviance_drop p_value
+DrivAge       5          35.6 1.1e-02
+ Gender       1          26.8 8.3e-04
+
+RATING TABLE: base rate AUD 251.00 per year (calibration 0.998)
+    factor         level  freq_rel  sev_rel   rel
+   DrivAge      Youngest     1.305    1.336 1.744
+   DrivAge         Young     1.098    1.073 1.178
+   DrivAge       Working     1.060    1.043 1.106
+   DrivAge Older working     1.000    1.000 1.000
+   DrivAge           Old     0.860    0.955 0.822
+   DrivAge        Oldest     0.832    0.968 0.806
+VehValue_b         <=10k     0.910    1.000 0.910
+VehValue_b        10-15k     1.000    1.000 1.000
+VehValue_b        15-20k     1.060    1.000 1.060
+VehValue_b        20-25k     1.198    1.000 1.198
+VehValue_b        25-35k     1.229    1.000 1.229
+VehValue_b          35k+     1.192    1.000 1.192
+   VehBody         Coupe     1.504    1.000 1.504
+   VehBody       Hardtop     1.015    1.000 1.015
+   VehBody     Hatchback     0.993    1.000 0.993
+   VehBody       Minibus     0.911    1.000 0.911
+   VehBody         Other     1.379    1.000 1.379
+   VehBody     Panel van     1.042    1.000 1.042
+   VehBody         Sedan     1.000    1.000 1.000
+   VehBody Station wagon     0.926    1.000 0.926
+   VehBody         Truck     0.872    1.000 0.872
+   VehBody       Utility     0.772    1.000 0.772
+    Gender        Female     1.000    1.000 1.000
+    Gender          Male     1.000    1.181 1.181
+
+GBM: 29 trees
+TEST: Gini GLM 0.095 | GBM 0.134 (difference 90% CI -0.002 to +0.085)
+TEST: predicted claims 993 vs actual 953 | predicted cost AUD 1.86m vs actual AUD 1.83m

@@ -1,0 +1,26 @@
+# A tibble: 8 x 7
+  factor     band    freq_rel sev_rel   rel premium change
+  <chr>      <chr>      <dbl>   <dbl> <dbl>   <dbl>  <dbl>
+1 DrivAge    40-49          1       1     1    104.      0
+2 VehAge     1-5            1       1     1    104.      0
+3 VehPower   6              1       1     1    104.      0
+4 BonusMalus 50             1       1     1    104.      0
+5 Area       C              1       1     1    104.      0
+6 VehBrand   B1             1       1     1    104.      0
+7 VehGas     Regular        1       1     1    104.      0
+8 Region     Centre         1       1     1    104.      0
+   base_rate pure_premium        price 
+      103.68       103.68       148.12 
+# A tibble: 8 x 7
+  factor     band        freq_rel sev_rel   rel premium change
+  <chr>      <chr>          <dbl>   <dbl> <dbl>   <dbl>  <dbl>
+1 DrivAge    18-20          1.18    1.39  1.63     169.  65.7 
+2 VehAge     6-12           0.982   1     0.982    166.  -3.05
+3 VehPower   9-10           1.13    1     1.13     189.  22.4 
+4 BonusMalus 91-100         3.99    1.18  4.69     885. 697.  
+5 Area       E              1.21    1.08  1.31    1164. 279.  
+6 VehBrand   B3             1.06    1     1.06    1230.  65.5 
+7 VehGas     Diesel         1.17    1     1.17    1435. 206.  
+8 Region     Rhone-Alpes    1.21    0.989 1.20    1724. 289.  
+   base_rate pure_premium        price 
+      103.68      1724.13      2463.04 

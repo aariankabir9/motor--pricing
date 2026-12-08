@@ -1,0 +1,1234 @@
+---
+title: "Motor Insurance Pricing Project"
+author: "Aarian Kabir"
+format:
+  typst:
+    toc: true
+jupyter: python3
+execute:
+  warning: false
+  echo: false
+---
+
+```{python}
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
+from scipy import stats
+from scipy.stats.contingency import association
+import lightgbm as lgb
+import json
+from IPython.display import HTML
+
+pd.set_option("display.max_rows", 100)
+plt.style.use("seaborn-v0_8-whitegrid")
+
+def tidy(df, digits):
+    """Round each column for display (0 = show as a whole number)."""
+    whole = {c: int for c, d in digits.items() if d == 0}
+    return df.round(digits).astype(whole)
+
+def p_text(p):
+    """Show tiny p-values as <0.001."""
+    return "<0.001" if p < 0.001 else f"{p:.3f}"
+
+def tidy_tests(tests):
+    return tests.assign(**{"deviance drop": tests["deviance drop"].round(1),
+                           "p-value": tests["p-value"].map(p_text)})
+
+# Plain names for the factors and columns, used in the tables and charts
+plain = {
+    "DrivAge": "Driver age", "VehAge": "Vehicle age",
+    "VehPower": "Vehicle power", "BonusMalus": "Bonus-malus",
+    "Density": "Density (people per sq km)", "VehBrand": "Vehicle brand",
+    "VehGas": "Fuel", "VehValue_b": "Vehicle value (AUD)",
+    "VehBody": "Body type", "factor": "Factor", "band": "Band",
+    "parameters": "Parameters", "deviance drop": "Deviance drop",
+    "p-value": "P-value", "rel": "Relativity", "lo": "Lower 95%",
+    "hi": "Upper 95%", "one_way": "One-way relativity",
+    "rel_freq": "Frequency relativity", "rel_sev": "Severity relativity",
+    "index": ""}
+
+def show_table(df):
+    """Show a table with plain names instead of the names in the code."""
+    if not isinstance(df.index, pd.RangeIndex):
+        df = df.reset_index()
+    df = df.rename(columns=plain).replace(plain)
+    return HTML(df.to_html(index=False))
+
+def to_frame(series, label, value):
+    """Turn a list of results into a table with two named columns."""
+    return series.rename_axis(label).reset_index(name=value)
+
+freq = pd.read_parquet("data/freMTPL2freq.parquet")
+sev = pd.read_parquet("data/freMTPL2sev.parquet")
+
+# Policy IDs are stored as text (one is written as "1e+05"),
+# so convert them to whole numbers
+freq["IDpol"] = freq["IDpol"].astype(str).astype(float).astype(int)
+sev["IDpol"] = sev["IDpol"].astype(str).astype(float).astype(int)
+freq["ClaimNb"] = freq["ClaimNb"].astype(int)
+```
+
+The project aims to price motor insurance by estimating the expected yearly claim cost of each policy from its rating factors, such as driver age, claims record, car and location. I first fit claim frequency and claim severity GLMs to 677,991 French third-party liability policies and combine them into a rating table and a quote calculator.
+
+I then compare the GLM with a GBM to see what it misses, and rerun the same steps on Australian data to check that the approach works elsewhere.
+
+## Stage 1: Explore the data
+
+```{python}
+#| label: tbl-portfolio
+#| tbl-cap: "French portfolio: policies, exposure and claims"
+# Stage 1
+# Headline numbers: the portfolio
+show_table(tidy(pd.DataFrame({
+    "Policies": len(freq),
+    "Exposure (years)": freq["Exposure"].sum(),
+    "Claims": freq["ClaimNb"].sum(),
+    "Claims per year": freq["ClaimNb"].sum() / freq["Exposure"].sum(),
+}, index=["French portfolio"]), {"Exposure (years)": 0, "Claims per year": 3}))
+```
+
+```{python}
+#| label: tbl-claim-cost
+#| tbl-cap: "French claim costs (EUR)"
+# Headline numbers: claim costs (EUR)
+show_table(tidy(pd.DataFrame({
+    "Total cost (millions)": sev["ClaimAmount"].sum() / 1e6,
+    "Mean claim": sev["ClaimAmount"].mean(),
+    "Median claim": sev["ClaimAmount"].median(),
+    "Largest claim": sev["ClaimAmount"].max(),
+}, index=["Claims (EUR)"]), {"Total cost (millions)": 1, "Mean claim": 0,
+                            "Median claim": 0, "Largest claim": 0}))
+```
+
+There are 677,991 policies covering 358,483 years of exposure, with 26,444 claims. That corresponds to a claim frequency of 0.074 per policy-year, or about one claim every 13.5 years.
+
+The mean claim (€2,266) is almost double the median (€1,172), which shows that a few very large claims are pulling the average up. The largest single claim is €4.08m.
+
+```{python}
+#| label: tbl-claim-count
+#| tbl-cap: "Number of policies by claim count"
+# Number of policies by claim count
+show_table(to_frame(freq["ClaimNb"].value_counts().sort_index(),
+                    "Claims on the policy", "Policies"))
+```
+
+```{python}
+#| label: tbl-exposure
+#| tbl-cap: "Exposure per policy (years on cover)"
+# Exposure in years
+summary = freq["Exposure"].describe().drop("count").round(3)
+summary = summary.rename({"std": "standard deviation", "50%": "50% (median)"})
+show_table(to_frame(summary, "Statistic", "Exposure (years)"))
+```
+
+Most policies have no claims. A handful have 5 to 16 claims in a year, which is not realistic for a private car and is most likely a data error. Exposure should be one year at most, but the maximum is 2.01.
+
+```{python}
+#| label: tbl-data-checks
+#| tbl-cap: "Data checks: exposure, and whether the policy and claim files agree"
+# Do the two files agree?
+# Compare each policy's claim count with its number of claim amounts
+counts = freq.set_index("IDpol")["ClaimNb"]
+amounts = sev.groupby("IDpol").size().reindex(counts.index, fill_value=0)
+
+checks = pd.Series({
+    "Policies with exposure above 1 year": (freq["Exposure"] > 1).sum(),
+    "Policies where claim counts don't match": (counts != amounts).sum(),
+    "Claim amounts with no policy": (~sev["IDpol"].isin(freq["IDpol"])).sum(),
+})
+show_table(to_frame(checks, "Check", "Number"))
+```
+
+1,224 policies have more than a year of exposure, which is fixed in Stage 2. Claim counts match the number of claim amounts, which ensures that the two files can be linked safely.
+
+```{python}
+#| label: tbl-percentiles
+#| tbl-cap: "Claim amount percentiles (EUR)"
+# Claim amount percentiles (EUR)
+cost = sev["ClaimAmount"]
+levels = [0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99, 0.999]
+percentiles = cost.quantile(levels).round().astype(int)
+percentiles.index = [f"{100 * p:g}%" for p in levels]
+show_table(to_frame(percentiles, "Percentile", "Claim amount (EUR)"))
+```
+
+```{python}
+#| label: tbl-largest
+#| tbl-cap: "Share of total claim cost from the largest claims"
+# Share of total cost from the largest claims
+largest = cost.sort_values(ascending=False)
+n = len(largest)
+shares = pd.Series({
+    "Largest 0.1%": largest[: int(n * 0.001)].sum() / cost.sum(),
+    "Largest 1%": largest[: int(n * 0.01)].sum() / cost.sum(),
+}).round(2)
+show_table(to_frame(shares, "Claims", "Share of total cost"))
+```
+
+Claim sizes are right skewed. The largest 0.1% of claims (26 claims) make up 21% of the total cost, and the largest 1% make up 38%. This is why the severity model in Stage 4 needs a cap on large claims.
+
+```{python}
+#| label: tbl-common
+#| tbl-cap: "The five most common claim amounts (EUR)"
+# Most common claim amounts
+show_table(to_frame(cost.round(2).value_counts().head(5),
+                    "Claim amount (EUR)", "Number of claims"))
+```
+
+About 11,000 claims sit at a few exact amounts near €1,130 to €1,200. These look like fixed-fee settlements between insurers rather than measured repair costs.
+
+```{python}
+# One-way charts: observed claim frequency for each rating factor
+# (rough bands, just for the charts)
+f = freq.copy()
+f["DrivAge"] = pd.cut(
+    f["DrivAge"], [17, *range(19, 85, 5), 120],
+    labels=["18-19", *[f"{a}-{a + 4}" for a in range(20, 85, 5)], "85+"])
+f["VehAge"] = f["VehAge"].clip(upper=20)
+f["VehPower"] = f["VehPower"].clip(upper=13)
+f["BonusMalus"] = pd.cut(
+    f["BonusMalus"], [49, 50, 60, 70, 80, 90, 100, 230],
+    labels=["50", "51-60", "61-70", "71-80", "81-90", "91-100", "101+"])
+f["Density"] = pd.cut(
+    f["Density"], [0, 9, 99, 999, 9999, np.inf],
+    labels=["1-9", "10-99", "100-999", "1000-9999", "10000+"])
+top = {"VehAge": 20, "VehPower": 13}    # last group = this value and above
+average = f["ClaimNb"].sum() / f["Exposure"].sum()
+
+charts = ["DrivAge", "VehAge", "BonusMalus", "VehPower", "Area",
+          "Density", "VehBrand", "VehGas", "Region"]
+fig, axes = plt.subplots(3, 3, figsize=(14, 11))
+for ax, col in zip(axes.flat, charts):
+    g = f.groupby(col, observed=True)[["ClaimNb", "Exposure"]].sum()
+    bands = [f"{b}+" if top.get(col) == b else str(b) for b in g.index]
+    ax.plot(bands, g["ClaimNb"] / g["Exposure"], marker="o")
+    ax.axhline(average, linestyle="--", color="grey")
+    ax.set_title(plain.get(col, col))
+    ax.tick_params(axis="x", rotation=90)
+fig.supylabel("Claims per year")
+fig.suptitle("Observed claim frequency by rating factor "
+             f"(dashed line = average {average:.3f})")
+plt.tight_layout()
+```
+
+Bonus-malus has the clearest effect. Drivers at 50 (the best record) claim about 0.05 times a year, while those above 100 claim about 0.35 times.
+
+Young drivers claim far more than average, and the effect has mostly gone by about age 30. Urban areas (E and F) claim more, and cars older than about 12 years claim less.
+
+Area and Density show the same pattern because Area is just density in bands. Diesel cars claim a bit more than petrol cars, probably because diesel drivers travel further.
+
+These are one-way charts, so each factor also picks up the effect of the others. For example, young drivers also tend to have a high bonus-malus. The GLM in Stage 3 separates these effects.
+
+```{python}
+# Claim amounts on a log scale
+plt.hist(np.log10(cost), bins=80)
+plt.xticks(range(7), ["1", "10", "100", "1k", "10k", "100k", "1m"])
+plt.xlabel("Claim amount (EUR)")
+plt.ylabel("Number of claims")
+plt.title("Claim amounts")
+plt.show()
+```
+
+On a log scale, claim amounts are roughly bell-shaped, with a tall spike at the fixed-fee amounts near €1,200 and a long tail to the right.
+
+## Stage 2: Clean the data and band the factors
+
+```{python}
+# Stage 2
+# Fix data errors: a policy record can't exceed 1 year,
+# and 5-16 claims in a year are almost surely errors
+freq["Exposure"] = freq["Exposure"].clip(upper=1)
+freq["ClaimNb"] = freq["ClaimNb"].clip(upper=4)
+```
+
+I cap exposure at one year (1,224 policies) and claim counts at four (9 policies, 39 claims). All claim amounts are kept for the severity model.
+
+```{python}
+factors = ["DrivAge", "VehAge", "VehPower", "BonusMalus",
+           "Area", "VehBrand", "VehGas", "Region"]
+small_regions = ["Franche-Comte", "Champagne-Ardenne", "Alsace", "Corse",
+                 "Auvergne", "Limousin", "Haute-Normandie", "Picardie"]
+
+def band(df):
+    """Raw rating factors -> the bands used in the models."""
+    out = pd.DataFrame(index=df.index)
+    out["DrivAge"] = pd.cut(
+        df["DrivAge"], [17, 20, 22, 25, 29, 39, 49, 59, 69, 120],
+        labels=["18-20", "21-22", "23-25", "26-29", "30-39",
+                "40-49", "50-59", "60-69", "70+"])
+    out["VehAge"] = pd.cut(
+        df["VehAge"], [-1, 0, 5, 12, 17, 120],
+        labels=["0", "1-5", "6-12", "13-17", "18+"])
+    out["VehPower"] = pd.cut(
+        df["VehPower"], [3, 4, 5, 6, 7, 8, 10, 20],
+        labels=["4", "5", "6", "7", "8", "9-10", "11+"])
+    out["BonusMalus"] = pd.cut(
+        df["BonusMalus"], [49, 50, 55, 60, 70, 80, 90, 100, 250],
+        labels=["50", "51-55", "56-60", "61-70", "71-80",
+                "81-90", "91-100", "101+"])
+    out["Area"] = df["Area"].astype(str)
+    out["VehBrand"] = df["VehBrand"].astype(str)
+    out["VehGas"] = df["VehGas"].astype(str)
+    out["Region"] = df["Region"].astype(str).replace(small_regions, "Other")
+    return out
+
+policies = freq[["IDpol", "Exposure", "ClaimNb"]].join(band(freq))
+```
+
+Each continuous factor is grouped into bands based on the one-way charts: narrow bands where the risk changes quickly (young drivers) and wide bands where it is flat.
+
+Area is kept and Density is dropped, since Area is just density in six bands. Eight small regions, each with less than 5,000 years of exposure, are merged into "Other".
+
+I wrote the banding as a function so the quote calculator in Stage 7 uses exactly the same bands.
+
+```{python}
+#| label: tbl-split
+#| tbl-cap: "Training and test sets compared"
+# Total claim cost per policy
+claim_cost = sev.groupby("IDpol")["ClaimAmount"].sum().rename("ClaimCost")
+policies = policies.merge(claim_cost, on="IDpol", how="left")
+policies["ClaimCost"] = policies["ClaimCost"].fillna(0)
+
+# 80/20 train/test split, with a fixed seed so it is the same every time
+rng = np.random.default_rng(42)
+policies["Set"] = np.where(rng.random(len(policies)) < 0.8, "train", "test")
+train = policies[policies["Set"] == "train"]
+test = policies[policies["Set"] == "test"]
+
+# One row per claim, with its policy's bands (for the severity model)
+claims = sev.merge(policies[["IDpol", "Set"] + factors], on="IDpol")
+
+check = policies.groupby("Set")[["Exposure", "ClaimNb", "ClaimCost"]].sum()
+check["frequency"] = check["ClaimNb"] / check["Exposure"]
+check["average claim"] = check["ClaimCost"] / check["ClaimNb"]
+check = tidy(check, {"Exposure": 0, "ClaimCost": 0, "frequency": 3,
+                     "average claim": 0})
+show_table(check.rename_axis("Data set").rename(columns={
+    "Exposure": "Exposure (years)", "ClaimNb": "Claims",
+    "ClaimCost": "Claim cost (EUR)", "frequency": "Claims per year",
+    "average claim": "Average claim (EUR)"}))
+```
+
+80% of policies are used to fit the models and 20% are held back as a test set. The two sets look alike, with claim frequencies of 0.073 and 0.075 and average claims of €2,265 and €2,283.
+
+```{python}
+#| label: tbl-thinnest
+#| tbl-cap: "Exposure in the smallest band of each factor (training data)"
+# Exposure in the thinnest band of each factor (training data)
+thinnest = {c: train.groupby(c, observed=True)["Exposure"].sum().min()
+            for c in factors}
+show_table(to_frame(pd.Series(thinnest).round().astype(int),
+                    "Factor", "Exposure (years)"))
+```
+
+The narrowest bands are in vehicle brand (1,818 years), driver age 18-20 (2,077 years) and bonus-malus 101+ (2,891 years). They are small, but each still holds around a hundred claims or more, which is enough for a stable estimate.
+
+```{python}
+#| label: tbl-cramer
+#| tbl-cap: "The five most related pairs of factors (0 = unrelated, 1 = the same information)"
+# Cramer's V: how strongly two factors move together
+# (0 = unrelated, 1 = the same information)
+rows = []
+for i, a in enumerate(factors):
+    for b in factors[i + 1:]:
+        v = association(pd.crosstab(train[a], train[b]), method="cramer")
+        rows.append([a, b, v])
+
+cramer = pd.DataFrame(rows, columns=["Factor 1", "Factor 2", "Cramer's V"])
+cramer = cramer.sort_values("Cramer's V", ascending=False)
+show_table(cramer.head(5).round(2).reset_index(drop=True))
+```
+
+No two factors carry the same information (all are below 0.35). The strongest pairs are Area and Region (0.32), power and fuel (0.30), and driver age and bonus-malus (0.28).
+
+The age and bonus-malus pair is important, because it is why the one-way charts overstate the young-driver effect.
+
+## Stage 3: Claim frequency GLM
+
+Claim counts are modelled with a Poisson GLM with a log link. The log link makes the factors multiply, so the model turns straight into a rating table: expected claims per year = base frequency × a relativity for each factor.
+
+log(Exposure) is included as an offset, a term with its coefficient fixed at 1, so a policy with half a year of cover is expected to have half the claims.
+
+Each factor's base band is the band with the most exposure, and every other band's relativity is measured against it.
+
+The helper functions below are written once, because the same steps are used again for severity (Stage 4) and the Australian data (Stage 8).
+
+```{python}
+# Stage 3
+def base_bands(data, factors, weight):
+    """Base band of each factor = the band with the most weight."""
+    return {c: data.groupby(c, observed=True)[weight].sum().idxmax()
+            for c in factors}
+
+def set_base(df, base):
+    """Make each factor's base band its first category (the GLM reference)."""
+    df = df.copy()
+    for c, b in base.items():
+        df[c] = df[c].astype("category").cat.remove_unused_categories()
+        others = [x for x in df[c].cat.categories if x != b]
+        df[c] = df[c].cat.reorder_categories([b] + others)
+    return df
+
+def drop_one(data, y, factors, family, **kw):
+    """Fit the GLM, then refit without each factor: how much worse is the fit?
+    The drop in deviance (scaled by the dispersion) is tested with chi-square.
+    """
+    full = smf.glm(f"{y} ~ {' + '.join(factors)}", data,
+                   family=family, **kw).fit(scale="X2")
+    rows = []
+    for c in factors:
+        others = " + ".join(x for x in factors if x != c) or "1"
+        smaller = smf.glm(f"{y} ~ {others}", data,
+                          family=family, **kw).fit(scale="X2")
+        drop = smaller.deviance - full.deviance
+        k = full.df_model - smaller.df_model
+        rows.append([c, k, drop, stats.chi2.sf(drop / full.scale, k)])
+    tests = pd.DataFrame(
+        rows, columns=["factor", "parameters", "deviance drop", "p-value"])
+    return full, tests
+
+def backward(data, y, factors, family, **kw):
+    """Drop the weakest factor while its p-value is above 5%."""
+    factors = list(factors)
+    while True:
+        model, tests = drop_one(data, y, factors, family, **kw)
+        worst = tests.loc[tests["p-value"].idxmax()]
+        if worst["p-value"] < 0.05:
+            return model, tests.set_index("factor")
+        factors.remove(worst["factor"])
+
+def relativities(model, data, factors, weight):
+    """exp(coefficient) = each band's multiplier vs the base band, with a
+    95% confidence interval. The base band itself is 1."""
+    ci = np.exp(model.conf_int())
+    rows = []
+    for c in factors:
+        for b, w in data.groupby(c, observed=True)[weight].sum().items():
+            name = f"{c}[T.{b}]"
+            if name in model.params:
+                lo, hi = ci.loc[name]
+                rows.append([c, str(b), w, np.exp(model.params[name]), lo, hi])
+            else:
+                rows.append([c, str(b), w, 1.0, 1.0, 1.0])
+    columns = ["factor", "band", "weight", "rel", "lo", "hi"]
+    return pd.DataFrame(rows, columns=columns)
+
+def apply(table, data, col="rel"):
+    """Multiply each policy's relativities together, one per factor."""
+    result = np.ones(len(data))
+    for c, t in table.groupby("factor"):
+        rels = dict(zip(t["band"], t[col]))
+        result *= data[c].astype(str).map(rels).to_numpy(float)
+    return result
+
+def plot_relativities(table, title):
+    """One chart per factor: relativity with 95% interval (blue) and the
+    one-way relativity if there is one (grey)."""
+    names = table["factor"].unique()
+    rows = int(np.ceil(len(names) / 3))
+    fig, axes = plt.subplots(rows, 3, figsize=(14, 4 * rows))
+    for ax, c in zip(axes.flat, names):
+        t = table[table["factor"] == c]
+        if "one_way" in t:
+            ax.plot(t["band"], t["one_way"], "o", color="grey", alpha=0.6)
+        error = [t["rel"] - t["lo"], t["hi"] - t["rel"]]
+        ax.errorbar(t["band"], t["rel"], yerr=error, fmt="o", capsize=3)
+        ax.axhline(1, linestyle="--", color="grey")
+        ax.set_title(plain.get(c, c))
+        ax.tick_params(axis="x", rotation=90)
+    for ax in axes.flat[len(names):]:
+        ax.axis("off")
+    fig.supylabel("Relativity")
+    fig.suptitle(title)
+    plt.tight_layout()
+```
+
+```{python}
+#| label: tbl-freq-tests
+#| tbl-cap: "Frequency GLM: how much worse the fit gets without each factor"
+# Base band of each factor = the band with the most exposure
+base = base_bands(train, factors, "Exposure")
+
+# Policies with identical factors are added together. The Poisson estimates
+# are exactly the same, but there are far fewer rows, so it is much faster.
+grouped = (train.groupby(factors, observed=True)[["ClaimNb", "Exposure"]]
+           .sum().reset_index())
+
+freq_model, freq_tests = backward(
+    set_base(grouped, base), "ClaimNb", factors, sm.families.Poisson(),
+    offset=np.log(grouped["Exposure"]))
+show_table(tidy_tests(
+    freq_tests.sort_values("deviance drop", ascending=False)))
+```
+
+Every factor is highly significant: removing any one of them makes the fit clearly worse (all p-values are below 0.0001). Bonus-malus is by far the most important, followed by driver age.
+
+```{python}
+#| label: tbl-freq-base
+#| tbl-cap: "Frequency GLM: base frequency and dispersion"
+base_freq = np.exp(freq_model.params["Intercept"])
+show_table(pd.DataFrame([{
+    "Base frequency (claims per year)": round(base_freq, 3),
+    "Dispersion": round(freq_model.scale, 2)}]))
+```
+
+A policy in every base band is expected to claim 0.051 times a year. The dispersion is 1.56, so claims vary more than a pure Poisson model allows (overdispersion).
+
+Estimating the dispersion (quasi-Poisson) leaves the relativities unchanged but makes the confidence intervals about 25% wider, and more honest.
+
+```{python}
+#| label: tbl-freq-rel
+#| tbl-cap: "Frequency relativities for driver age and bonus-malus (base band = 1)"
+# Relativities, next to the raw one-way relativities
+freq_rel = relativities(freq_model, train, factors, "Exposure")
+
+one_way = []
+for c in factors:
+    g = train.groupby(c, observed=True)[["ClaimNb", "Exposure"]].sum()
+    observed = g["ClaimNb"] / g["Exposure"]
+    one_way += list(observed / observed[base[c]])
+freq_rel["one_way"] = one_way
+
+selected = freq_rel[freq_rel["factor"].isin(["DrivAge", "BonusMalus"])]
+selected = tidy(selected.set_index(["factor", "band"]).round(2), {"weight": 0})
+show_table(selected.rename(columns={"weight": "Exposure (years)"}))
+```
+
+Bonus-malus 101+ claims 7.8 times as often as the best band.
+
+The driver-age effect is much smaller in the GLM than in the one-way: drivers aged 18 to 20 are 3.2 times the base in the raw data, but only 1.2 times once bonus-malus is in the model. New drivers start at bonus-malus 100, so bonus-malus already explains most of their extra risk.
+
+```{python}
+plot_relativities(freq_rel, "Claim frequency GLM: relativity vs base band with "
+                            "95% interval (blue), one-way (grey)")
+```
+
+Most factors have sensible shapes. Bonus-malus 61-70 sits slightly above 71-80, which I would smooth before using the table for real prices.
+
+```{python}
+#| label: tbl-freq-check
+#| tbl-cap: "Frequency GLM: predicted and actual claims"
+# Does it predict the test set as well as the training set?
+poisson = sm.families.Poisson()
+average = train["ClaimNb"].sum() / train["Exposure"].sum()
+
+rows = []
+for name, d in [("train", train), ("test", test)]:
+    predicted = d["Exposure"] * base_freq * apply(freq_rel, d)
+    model_dev = poisson.deviance(d["ClaimNb"], predicted)
+    null_dev = poisson.deviance(d["ClaimNb"], d["Exposure"] * average)
+    rows.append([name, predicted.sum(), d["ClaimNb"].sum(),
+                 1 - model_dev / null_dev])
+
+columns = ["Data set", "Predicted claims", "Actual claims",
+           "Share of deviance explained"]
+show_table(tidy(pd.DataFrame(rows, columns=columns),
+                {"Predicted claims": 0, "Share of deviance explained": 3}))
+```
+
+The model explains 5.0% of the deviance on both the training and the test data, so it is not overfitting. That sounds low, but it is normal for claim counts: most policies have no claim in a year whatever their risk.
+
+On the test set it predicts 5,243 claims against 5,387 actual (2.7% low), because the test set happens to have a slightly higher claim frequency.
+
+## Stage 4: Claim severity GLM
+
+```{python}
+#| label: tbl-caps
+#| tbl-cap: "Effect of capping claims at different amounts (training data)"
+# Stage 4
+# How much of the cost sits above different caps?
+sev_train = claims[claims["Set"] == "train"].copy()
+sev_test = claims[claims["Set"] == "test"].copy()
+amount = sev_train["ClaimAmount"]
+
+rows = []
+for cap in [10_000, 20_000, 50_000, 100_000, 200_000]:
+    above = (amount - cap).clip(lower=0).sum() / amount.sum()
+    rows.append([cap, (amount > cap).sum(), (amount > cap).mean(), above])
+
+columns = ["Cap (EUR)", "Claims above cap", "Share of claims above cap",
+           "Share of cost above cap"]
+show_table(pd.DataFrame(rows, columns=columns).round(
+    {"Share of claims above cap": 4, "Share of cost above cap": 2}))
+```
+
+A cap at €50,000 affects only 67 claims (0.3%), but the cost above the cap is 23% of all claim costs. These claims are too few and too random to model by rating factor, so I cap them.
+
+```{python}
+#| label: tbl-loading
+#| tbl-cap: "Large-loss loading (total cost ÷ capped cost)"
+cap = 50_000
+sev_train["Capped"] = amount.clip(upper=cap)
+sev_test["Capped"] = sev_test["ClaimAmount"].clip(upper=cap)
+loading = amount.sum() / sev_train["Capped"].sum()
+show_table(pd.DataFrame([{"Large-loss loading": round(loading, 3)}]))
+```
+
+Total cost ÷ capped cost = 1.299. This large-loss loading adds the cost above the cap back into the price, spread evenly over all policies.
+
+```{python}
+#| label: tbl-sev-tests
+#| tbl-cap: "Severity GLM: how much worse the fit gets without each factor"
+# Gamma GLM (log link) on capped claim amounts,
+# dropping the factors that don't explain claim size
+sev_train["n"] = 1                      # each row is one claim
+sev_base = base_bands(sev_train, factors, "n")
+
+gamma = sm.families.Gamma(link=sm.families.links.Log())
+sev_model, sev_tests = backward(set_base(sev_train, sev_base), "Capped",
+                                factors, gamma)
+show_table(tidy_tests(sev_tests))
+```
+
+Claim amounts are positive and right-skewed, so I use a Gamma GLM with a log link. After dropping the factors that don't explain claim size (brand, fuel, region, power and bonus-malus), three are left: driver age, vehicle age and area.
+
+```{python}
+#| label: tbl-sev-rel
+#| tbl-cap: "Severity relativities (base band = 1)"
+sev_rel = relativities(sev_model, sev_train, list(sev_tests.index), "n")
+show_table(tidy(sev_rel.round(2), {"weight": 0}).rename(
+    columns={"weight": "Claims"}))
+```
+
+Drivers aged 18 to 20 have claims 60% larger than the base band. Claims in the most urban area (F) are 23% smaller, probably because city crashes happen at lower speeds.
+
+Bonus-malus is not in the severity model: it predicts how often people claim, not how much each claim costs.
+
+```{python}
+#| label: tbl-sev-check
+#| tbl-cap: "Severity GLM: actual and predicted average claim, capped at EUR 50,000"
+# Does it predict the average claim on the test set?
+base_sev = np.exp(sev_model.params["Intercept"])
+averages = pd.DataFrame({
+    "Actual average claim (EUR)": [sev_train["Capped"].mean(),
+                                   sev_test["Capped"].mean()],
+    "Predicted average claim (EUR)": [
+        (base_sev * apply(sev_rel, sev_train)).mean(),
+        (base_sev * apply(sev_rel, sev_test)).mean()],
+}, index=["train", "test"]).round().astype(int)
+show_table(averages.rename_axis("Data set"))
+```
+
+The model's average matches the training data exactly. On the test set the actual average capped claim is €1,809 against €1,740 predicted. That 4% gap is within the noise for about 5,400 skewed claims.
+
+```{python}
+# Mean excess plot: average amount above u, for claims bigger than u
+u = np.quantile(amount, np.linspace(0.5, 0.999, 80))
+plt.plot(u, [(amount[amount > v] - v).mean() for v in u])
+plt.axvline(cap, linestyle="--", color="grey")
+plt.xscale("log")
+plt.xlabel("Threshold u (EUR, log scale)")
+plt.ylabel("Mean excess (EUR)")
+plt.title("Mean excess plot (dashed line = EUR 50k cap)")
+plt.show()
+```
+
+The mean excess keeps rising as the threshold grows, which means the tail is heavy: the bigger the claim, the bigger the expected amount above it. This supports capping the large claims and loading for them separately.
+
+## Stage 5: Pure premium and rating table
+
+Because both models use a log link, frequency × severity is still a product of relativities. So each band gets one combined relativity, and pure premium = base rate × the relativity of each factor.
+
+```{python}
+#| label: tbl-base-rate
+#| tbl-cap: "Base rate before calibration"
+# Stage 5
+def combine(freq_rel, sev_rel, base):
+    """One rating table: relativity = frequency rel x severity rel.
+    Severity is re-based so each factor's base band is exactly 1."""
+    keys = ["factor", "band"]
+    f = freq_rel[keys + ["rel"]].rename(columns={"rel": "rel_freq"})
+    s = sev_rel[keys + ["rel"]].rename(columns={"rel": "rel_sev"})
+
+    # Every band from either model, in order. A factor missing from a
+    # model gets a relativity of 1 for that model.
+    rating = pd.concat([f, s])[keys].drop_duplicates()
+    rating = rating.merge(f, how="left").merge(s, how="left").fillna(1)
+
+    at_base = rating["band"] == rating["factor"].map(base)
+    sev_at_base = rating[at_base].set_index("factor")["rel_sev"]
+    rating["rel_sev"] = rating["rel_sev"] / rating["factor"].map(sev_at_base)
+    rating["rel"] = rating["rel_freq"] * rating["rel_sev"]
+    return rating, sev_at_base.prod()
+
+rating, rebase = combine(freq_rel, sev_rel, base)
+
+# Severity at the frequency model's base bands
+base_sev = base_sev * rebase
+base_rate = base_freq * base_sev * loading
+show_table(pd.DataFrame([{
+    "Base frequency (claims per year)": round(base_freq, 4),
+    "Base severity (EUR per claim)": round(base_sev),
+    "Large-loss loading": round(loading, 3),
+    "Base rate (EUR per year)": round(base_rate, 2)}]))
+```
+
+The severity model used different base bands (for example vehicle age 6-12), so it is re-based to the frequency model's base bands. The base rate is 0.0507 claims × €1,641 per claim × 1.299 loading = €108.11 a year.
+
+```{python}
+#| label: tbl-calibration
+#| tbl-cap: "Calibration factor and final base rate"
+# Calibrate: total predicted cost must equal total actual cost (training data)
+predicted = (base_rate * apply(rating, train) * train["Exposure"]).sum()
+calibration = train["ClaimCost"].sum() / predicted
+base_rate = base_rate * calibration
+show_table(pd.DataFrame([{
+    "Calibration factor": round(calibration, 4),
+    "Base rate (EUR per year)": round(base_rate, 2)}]))
+```
+
+```{python}
+#| label: tbl-cost-check
+#| tbl-cap: "Predicted and actual claim cost"
+# Pure premium per policy-year, and how well it matches the actual cost
+policies["PP"] = base_rate * apply(rating, policies)
+
+def cost_check(d):
+    return pd.Series({
+        "Predicted cost (EUR millions)": (d["PP"] * d["Exposure"]).sum() / 1e6,
+        "Actual cost (EUR millions)": d["ClaimCost"].sum() / 1e6,
+        "Average pure premium (EUR per year)": np.average(
+            d["PP"], weights=d["Exposure"])})
+
+costs = tidy(policies.groupby("Set").apply(cost_check).round(2),
+             {"Average pure premium (EUR per year)": 0})
+show_table(costs.rename_axis("Data set"))
+```
+
+A small calibration factor (1.0017) makes the total predicted cost equal the actual cost on the training data, giving a base rate of €108.29.
+
+On the test set the table predicts €11.88m against €12.30m actual (3% low), mostly because the test set has a slightly higher claim frequency. The average pure premium is €166 a year.
+
+```{python}
+#| label: tbl-rating
+#| tbl-cap: "The rating table (base bands = 1)"
+# The rating table (base bands = 1)
+show_table(rating.round(2))
+```
+
+```{python}
+# Spread of each factor: highest relativity / lowest relativity
+spread = rating.groupby("factor")["rel"].agg(lambda r: r.max() / r.min())
+spread.rename(plain).sort_values().plot.barh(
+    title="Spread of each factor (highest band / lowest band)")
+plt.xlabel("Highest relativity / lowest relativity")
+plt.ylabel("")
+plt.show()
+```
+
+Bonus-malus has by far the widest spread (7.8 times between its best and worst band), followed by driver age (3.0) and vehicle age (2.1).
+
+```{python}
+plt.hist(policies["PP"], bins=np.logspace(1.5, 3.5, 80),
+         weights=policies["Exposure"])
+plt.xscale("log")
+plt.xlabel("Pure premium (EUR per year, log scale)")
+plt.ylabel("Exposure (years)")
+plt.title("Pure premium across the portfolio")
+plt.show()
+```
+
+Most policies have a pure premium between €80 and €250 a year, with a long tail of young drivers and drivers with poor records.
+
+## Stage 6: GBM challenger
+
+A GBM (gradient boosting machine) builds hundreds of small decision trees, each one correcting the errors of the trees before it. It finds curves and interactions on its own, but it doesn't give a simple rating table.
+
+I use it as a challenger, to see what the GLM misses. The GBM gets the raw values (exact age, exact bonus-malus, density) and chooses its own splits.
+
+```{python}
+# Stage 6
+# Raw (unbanded) factors for the GBM
+raw_cols = ["DrivAge", "VehAge", "VehPower", "BonusMalus",
+            "VehBrand", "VehGas", "Region"]
+raw = freq[["IDpol"] + raw_cols].rename(
+    columns={c: c + "_raw" for c in raw_cols})
+raw["LogDensity"] = np.log(freq["Density"])
+
+# Claim cost per policy, capped at EUR 50k per claim
+capped = (claims["ClaimAmount"].clip(upper=cap)
+          .groupby(claims["IDpol"]).sum().rename("Capped"))
+
+df = policies.merge(capped, on="IDpol", how="left").merge(raw, on="IDpol")
+df["Capped"] = df["Capped"].fillna(0)
+for c in ["VehBrand_raw", "VehGas_raw", "Region_raw"]:
+    df[c] = df[c].astype(str).astype("category")
+
+features = ["DrivAge_raw", "VehAge_raw", "VehPower_raw", "BonusMalus_raw",
+            "LogDensity", "VehBrand_raw", "VehGas_raw", "Region_raw"]
+
+# 90% of the training data grows the trees, 10% decides when to stop
+rng = np.random.default_rng(1)
+df["fit"] = (df["Set"] == "train") & (rng.random(len(df)) < 0.9)
+df["val"] = (df["Set"] == "train") & ~df["fit"]
+```
+
+```{python}
+#| label: tbl-trees
+#| tbl-cap: "Number of trees in each GBM"
+def train_gbm(fit, val, features, target, params):
+    """GBM on a rate per year, weighted by exposure (like the GLM's offset).
+    Trees are added until the validation set stops improving."""
+    def dataset(d):
+        return lgb.Dataset(d[features], d[target] / d["Exposure"],
+                           weight=d["Exposure"])
+    return lgb.train(params, dataset(fit), 3000, valid_sets=[dataset(val)],
+                     callbacks=[lgb.early_stopping(100, verbose=False)])
+
+params = {"learning_rate": 0.05, "num_leaves": 31, "min_data_in_leaf": 500,
+          "feature_fraction": 0.8, "bagging_fraction": 0.8, "bagging_freq": 1,
+          "lambda_l2": 1.0, "verbose": -1, "seed": 1}
+fit, val = df[df["fit"]], df[df["val"]]
+
+gbm_freq = train_gbm(fit, val, features, "ClaimNb",
+                     {**params, "objective": "poisson"})
+gbm_pp = train_gbm(fit, val, features, "Capped",
+                   {**params, "objective": "tweedie",
+                    "tweedie_variance_power": 1.5})
+trees = pd.Series({"Frequency": gbm_freq.best_iteration,
+                   "Pure premium": gbm_pp.best_iteration})
+show_table(to_frame(trees, "GBM", "Trees"))
+```
+
+Early stopping keeps adding trees until the 10% validation slice stops improving: 364 trees for frequency and 68 for pure premium.
+
+The pure premium GBM uses a Tweedie objective, which suits data that is mostly zeros with a skewed positive tail.
+
+```{python}
+# Predictions on the test set (all per policy-year, claims capped at EUR 50k)
+gbm_train = df[df["Set"] == "train"]
+t = df[df["Set"] == "test"].copy()
+w = t["Exposure"]
+
+t["glm_freq"] = base_freq * apply(freq_rel, t)
+t["glm_pp"] = t["PP"] / loading       # take out the flat large-loss loading
+t["gbm_freq"] = gbm_freq.predict(t[features])
+
+# Calibrate the GBM to the training total, like the GLM
+gbm_total = (gbm_pp.predict(gbm_train[features]) * gbm_train["Exposure"]).sum()
+scale = gbm_train["Capped"].sum() / gbm_total
+t["gbm_pp"] = scale * gbm_pp.predict(t[features])
+```
+
+```{python}
+#| label: tbl-scores
+#| tbl-cap: "GLM and GBM compared on the test set (higher is better)"
+def lorenz(actual, pred, weight):
+    """Sort from lowest to highest predicted risk.
+    x = share of exposure, y = share of actual cost."""
+    order = np.argsort(np.asarray(pred), kind="stable")
+    x = np.cumsum(np.asarray(weight)[order]) / np.sum(weight)
+    y = np.cumsum(np.asarray(actual)[order]) / np.sum(actual)
+    return np.r_[0, x], np.r_[0, y]
+
+def gini(actual, pred, weight):
+    """1 - 2 x area under the Lorenz curve. 0 = random, higher = better."""
+    x, y = lorenz(actual, pred, weight)
+    return 1 - 2 * np.trapezoid(y, x)
+
+null_dev = poisson.deviance(t["ClaimNb"], w * t["ClaimNb"].sum() / w.sum())
+scores = {}
+for m in ["glm", "gbm"]:
+    model_dev = poisson.deviance(t["ClaimNb"], t[f"{m}_freq"] * w)
+    scores[m.upper()] = {
+        "Frequency: share of deviance explained": 1 - model_dev / null_dev,
+        "Frequency: Gini": gini(t["ClaimNb"], t[f"{m}_freq"], w),
+        "Pure premium: Gini (claims capped)": gini(
+            t["Capped"], t[f"{m}_pp"], w),
+        "Pure premium: Gini (claims not capped)": gini(
+            t["ClaimCost"], t[f"{m}_pp"], w),
+    }
+show_table(pd.DataFrame(scores).round(3).rename_axis("Measure"))
+```
+
+On the test set the GBM beats the GLM on every measure. It explains 6.6% of the frequency deviance against 5.0%, and its pure premium Gini is 0.361 against 0.324.
+
+The Gini measures how well a model ranks policies from low to high risk: 0 is random, and higher is better.
+
+```{python}
+#| label: tbl-gini-gain
+#| tbl-cap: "Gini gain of the GBM over the GLM, with a bootstrap interval"
+def gini_gain(actual, pred_a, pred_b, weight, n=200):
+    """Bootstrap the Gini gain of model A over model B (resample n times)."""
+    a, pa, pb, w = (np.asarray(x) for x in (actual, pred_a, pred_b, weight))
+    rng = np.random.default_rng(0)
+    gains = []
+    for _ in range(n):
+        i = rng.integers(0, len(w), len(w))
+        gains.append(gini(a[i], pa[i], w[i]) - gini(a[i], pb[i], w[i]))
+    return show_table(pd.DataFrame([{
+        "Gini gain": gini(a, pa, w) - gini(a, pb, w),
+        "5th percentile": np.percentile(gains, 5),
+        "95th percentile": np.percentile(gains, 95)}]).round(3))
+
+gini_gain(t["Capped"], t["gbm_pp"], t["glm_pp"], w)
+```
+
+Across 200 bootstrap samples the GBM's gain stays between +0.022 and +0.050, so on this test set the gain is real and not noise.
+
+With a different random split (the R version of this project) the gain was smaller (+0.014), so cross-validation over several splits would be a better test.
+
+```{python}
+# Lorenz curves
+for m in ["glm", "gbm"]:
+    x, y = lorenz(t["Capped"], t[f"{m}_pp"], w)
+    g = gini(t["Capped"], t[f"{m}_pp"], w)
+    plt.plot(x, y, label=f"{m.upper()} (Gini {g:.3f})")
+plt.plot([0, 1], [0, 1], linestyle="--", color="grey", label="Random")
+plt.xlabel("Share of exposure (lowest to highest predicted risk)")
+plt.ylabel("Share of actual claim cost")
+plt.title("Lorenz curves on the test set")
+plt.legend()
+plt.show()
+```
+
+Both curves bow well below the diagonal, so both models rank risk well. The GBM's curve sits a little lower.
+
+```{python}
+def deciles(d, col):
+    """Sort by a column, then cut into 10 groups of equal exposure."""
+    d = d.sort_values(col, kind="stable")
+    share = d["Exposure"].cumsum() / d["Exposure"].sum()
+    return d.assign(group=np.minimum((share * 10).astype(int), 9) + 1)
+
+# Lift charts: actual vs predicted cost per policy-year in each group
+fig, axes = plt.subplots(1, 2, figsize=(12, 4), sharey=True)
+for ax, m in zip(axes, ["glm", "gbm"]):
+    d = deciles(t.assign(pred_cost=t[f"{m}_pp"] * w), f"{m}_pp")
+    g = d.groupby("group")[["Capped", "pred_cost", "Exposure"]].sum()
+    actual = g["Capped"] / g["Exposure"]
+    predicted = g["pred_cost"] / g["Exposure"]
+    ax.bar(g.index, actual, color="lightgrey", label="Actual")
+    ax.plot(g.index, predicted, marker="o", label="Predicted")
+    ax.set_title(f"{m.upper()} lift chart")
+    ax.set_xlabel("Decile of predicted risk (1 = lowest, 10 = highest)")
+    ax.set_xticks(range(1, 11))
+    ax.legend()
+axes[0].set_ylabel("Capped cost per policy-year (EUR)")
+plt.show()
+```
+
+In both lift charts the riskiest 10% of policies cost about 8 times as much as the safest 10%, and the predicted line follows the actual bars closely.
+
+```{python}
+# Double lift: sort by GBM / GLM, so the groups are where the models disagree
+d = t.assign(ratio=t["gbm_pp"] / t["glm_pp"],
+             glm_cost=t["glm_pp"] * w, gbm_cost=t["gbm_pp"] * w)
+d = deciles(d, "ratio")
+g = d.groupby("group")[["Capped", "glm_cost", "gbm_cost", "Exposure"]].sum()
+
+# Each group's cost per policy-year, divided by the overall average
+dl = pd.DataFrame({"actual": g["Capped"], "GLM": g["glm_cost"],
+                   "GBM": g["gbm_cost"]})
+dl = dl.div(g["Exposure"], axis=0) / (dl.sum() / g["Exposure"].sum())
+
+plt.bar(dl.index, dl["actual"], color="lightgrey", label="Actual")
+plt.plot(dl.index, dl["GLM"], marker="o", label="GLM")
+plt.plot(dl.index, dl["GBM"], marker="o", label="GBM")
+plt.axhline(1, linestyle="--", color="grey")
+plt.xlabel("Decile of GBM / GLM (1 = GBM lowest vs GLM, 10 = GBM highest)")
+plt.ylabel("Cost per policy-year / average")
+plt.xticks(range(1, 11))
+plt.title("Double lift chart")
+plt.legend()
+plt.show()
+```
+
+The double lift chart sorts policies by how much the GBM disagrees with the GLM.
+
+Where the GBM is much lower (group 1), actual cost is 0.83 times average: the GBM predicts 0.83 and the GLM 1.40, so the GLM overprices these policies.
+
+Where the GBM is much higher (group 10), actual cost is 1.70 times average: the GBM predicts 1.56 and the GLM only 0.96.
+
+```{python}
+#| label: tbl-profile
+#| tbl-cap: "Who is in each double lift group (1 = GBM lowest compared with the GLM, 10 = highest)"
+# Who are the policies in each double-lift group?
+# Off the claim-free bonus-malus path = had a recent claim
+ladder = [50, 51, 54, 57, 60, 64, 68, 72, 76, 80, 85, 90, 95, 100]
+d["off_ladder"] = ~d["BonusMalus_raw"].isin(ladder)
+
+def profile(x):
+    weights = x["Exposure"]
+    return pd.Series({
+        "Average age": np.average(x["DrivAge_raw"], weights=weights),
+        "Average bonus-malus": np.average(x["BonusMalus_raw"], weights=weights),
+        "Share off the bonus-malus ladder": np.average(
+            x["off_ladder"], weights=weights),
+        "Average log density": np.average(x["LogDensity"], weights=weights)})
+
+groups = d.groupby("group").apply(profile).round(
+    {"Average age": 1, "Average bonus-malus": 1,
+     "Share off the bonus-malus ladder": 2, "Average log density": 1})
+show_table(groups.rename_axis("Group"))
+```
+
+Group 1 drivers are younger (average age 42 against about 48) with a higher bonus-malus. They are mostly drivers moving down the bonus-malus ladder normally, and the GLM charges them for being young and again for their bonus-malus.
+
+In group 10, 18% of drivers are off the bonus-malus ladder (they had a recent claim) against 7% elsewhere, and they live in denser areas.
+
+Adding a driver age × bonus-malus interaction and a recent-claim flag to the GLM should capture most of what the GBM finds, while keeping a simple rating table.
+
+## Stage 7: Quote calculator
+
+```{python}
+#| label: tbl-quote1
+#| tbl-cap: "Experienced driver: how the pure premium builds up"
+# Stage 7
+def quote(policy, expense_ratio=0.25, profit_margin=0.05):
+    """Price one policy: raw details -> bands -> relativities -> price."""
+    bands = band(pd.DataFrame([policy])).iloc[0].astype(str)
+
+    # Rates are filed rounded to 4 decimals
+    table = rating.round(4).set_index(["factor", "band"])
+    breakdown = table.loc[[(c, bands[c]) for c in factors]].reset_index()
+    breakdown["premium"] = round(base_rate, 4) * breakdown["rel"].cumprod()
+
+    pure_premium = breakdown["premium"].iloc[-1]
+    price = pure_premium / (1 - expense_ratio - profit_margin)
+    total = pd.Series({"Pure premium": pure_premium, "Price": price}).round(2)
+    breakdown = breakdown.round(2).rename(
+        columns={"premium": "Running premium (EUR per year)"})
+    return (show_table(breakdown),
+            show_table(to_frame(total, "Result", "EUR per year")))
+
+# Experienced driver with a clean record
+breakdown, price = quote({
+    "DrivAge": 45, "VehAge": 3, "VehPower": 6, "BonusMalus": 50, "Area": "C",
+    "VehBrand": "B1", "VehGas": "Regular", "Region": "Centre"})
+breakdown
+```
+
+```{python}
+#| label: tbl-price1
+#| tbl-cap: "Experienced driver: pure premium and price"
+price
+```
+
+```{python}
+#| label: tbl-quote2
+#| tbl-cap: "19-year-old driver: how the pure premium builds up"
+# 19-year-old with a new licence (bonus-malus 100) and a powerful diesel
+breakdown, price = quote({
+    "DrivAge": 19, "VehAge": 8, "VehPower": 10, "BonusMalus": 100, "Area": "E",
+    "VehBrand": "B3", "VehGas": "Diesel", "Region": "Rhone-Alpes"})
+breakdown
+```
+
+```{python}
+#| label: tbl-price2
+#| tbl-cap: "19-year-old driver: pure premium and price"
+price
+```
+
+The experienced driver is in every base band, so the pure premium is just the base rate, €108.29.
+
+Expenses (25%) and profit (5%) are added as a loading to the pure premium. Price is calculated as follows:
+
+Price = pure premium ÷ (1 − 0.25 − 0.05) = €154.70.
+
+The 19-year-old pays €2,484.76, 16 times as much, mostly because of bonus-malus (3.9 times) and driver age (1.9 times).
+
+```{python}
+# Save the rating table
+rating.round(4).to_csv("outputs/rating_table.csv", index=False)
+
+# Build the interactive web calculator from the same table
+table, detail = {}, {}
+for c, r in rating.groupby("factor", sort=False):
+    table[c] = dict(zip(r["band"], r["rel"].round(4)))
+    detail[c] = {b: [round(fr, 4), round(sr, 4)]
+                 for b, fr, sr in zip(r["band"], r["rel_freq"], r["rel_sev"])}
+page_data = {"base_rate": round(base_rate, 4), "base_freq": round(base_freq, 5),
+             "base": base, "factors": factors, "table": table, "detail": detail}
+average_pp = np.average(train.join(policies["PP"])["PP"],
+                        weights=train["Exposure"])
+
+page = open("src/quote_page_template.html").read()
+page = page.replace("__RT__", json.dumps(page_data))
+page = page.replace("__AVG__", f"{average_pp:.2f}")
+open("outputs/quote_calculator.html", "w").write(page);
+```
+
+The rating table is saved to `outputs/rating_table.csv`, which drives an interactive quote calculator, `outputs/quote_calculator.html`.
+
+## Stage 8: Australian data (dataCar)
+
+To check that the approach works on other data, I rerun the same steps on Australian private motor policies from 2004-05 (dataCar).
+
+This data covers all claim types, and claim costs are only given as a total per policy. So severity is modelled as the average claim per policy, weighted by the number of claims.
+
+```{python}
+#| label: tbl-aus-portfolio
+#| tbl-cap: "Australian portfolio: policies, exposure and claims"
+# Stage 8
+aus = pd.read_parquet("data/ausprivauto0405.parquet")
+
+ages = {"youngest people": "Youngest", "young people": "Young",
+        "working people": "Working", "older work. people": "Older working",
+        "old people": "Old", "oldest people": "Oldest"}
+aus["DrivAge"] = pd.Categorical(aus["DrivAge"].astype(str).map(ages),
+                                categories=list(ages.values()))
+aus["VehAge"] = pd.Categorical(
+    aus["VehAge"].astype(str),
+    categories=["youngest cars", "young cars", "old cars", "oldest cars"])
+
+# Vehicle value is in $10,000s
+aus["VehValue_b"] = pd.cut(
+    aus["VehValue"], [-1, 1, 1.5, 2, 2.5, 3.5, 99],
+    labels=["<=10k", "10-15k", "15-20k", "20-25k", "25-35k", "35k+"])
+rare_bodies = ["Bus", "Convertible", "Motorized caravan", "Roadster"]
+aus["VehBody"] = aus["VehBody"].astype(str).replace(rare_bodies, "Other")
+aus["Gender"] = aus["Gender"].astype(str)
+aus["ClaimNb"] = aus["ClaimNb"].astype(int)
+aus_factors = ["DrivAge", "VehAge", "VehValue_b", "VehBody", "Gender"]
+
+rng = np.random.default_rng(42)
+aus["Set"] = np.where(rng.random(len(aus)) < 0.8, "train", "test")
+aus_train = aus[aus["Set"] == "train"].copy()
+aus_test = aus[aus["Set"] == "test"].copy()
+
+show_table(tidy(pd.DataFrame({
+    "Policies": len(aus),
+    "Exposure (years)": aus["Exposure"].sum(),
+    "Claims": aus["ClaimNb"].sum(),
+    "Claims per year": aus["ClaimNb"].sum() / aus["Exposure"].sum(),
+    "Average claim (AUD)": aus["ClaimAmount"].sum() / aus["ClaimNb"].sum(),
+}, index=["Australian portfolio"]), {
+    "Exposure (years)": 0, "Claims per year": 3, "Average claim (AUD)": 0}))
+```
+
+The claim frequency (0.155 a year) is about double the French figure, since it covers all claim types and not just third-party liability.
+
+```{python}
+#| label: tbl-aus-freq-tests
+#| tbl-cap: "Australian frequency GLM: how much worse the fit gets without each factor"
+# Frequency GLM
+aus_base = base_bands(aus_train, aus_factors, "Exposure")
+aus_freq_model, aus_freq_tests = backward(
+    set_base(aus_train, aus_base), "ClaimNb", aus_factors,
+    sm.families.Poisson(), offset=np.log(aus_train["Exposure"]))
+show_table(tidy_tests(aus_freq_tests))
+```
+
+```{python}
+#| label: tbl-aus-sev-tests
+#| tbl-cap: "Australian severity GLM: how much worse the fit gets without each factor"
+# Severity GLM: average claim per policy, capped at $15,000,
+# weighted by the number of claims
+aus_cap = 15_000
+with_claims = aus_train[aus_train["ClaimNb"] > 0].copy()
+average_claim = with_claims["ClaimAmount"] / with_claims["ClaimNb"]
+with_claims["AvgClaim"] = average_claim.clip(upper=aus_cap)
+capped_cost = (with_claims["AvgClaim"] * with_claims["ClaimNb"]).sum()
+aus_loading = with_claims["ClaimAmount"].sum() / capped_cost
+
+aus_sev_base = base_bands(with_claims, aus_factors, "ClaimNb")
+aus_sev_model, aus_sev_tests = backward(
+    set_base(with_claims, aus_sev_base), "AvgClaim", aus_factors, gamma,
+    var_weights=with_claims["ClaimNb"])
+show_table(tidy_tests(aus_sev_tests))
+```
+
+For frequency, driver age, vehicle value and body type are kept, while gender and vehicle age are dropped. For severity, only driver age and gender are kept.
+
+```{python}
+#| label: tbl-aus-base-rate
+#| tbl-cap: "Australian base rate"
+# Rating table: combine, re-base and calibrate exactly as for France
+aus_freq_rel = relativities(aus_freq_model, aus_train,
+                            list(aus_freq_tests.index), "Exposure")
+aus_sev_rel = relativities(aus_sev_model, with_claims,
+                           list(aus_sev_tests.index), "ClaimNb")
+aus_rating, aus_rebase = combine(aus_freq_rel, aus_sev_rel, aus_base)
+
+aus_base_freq = np.exp(aus_freq_model.params["Intercept"])
+aus_base_sev = np.exp(aus_sev_model.params["Intercept"]) * aus_rebase
+aus_base_rate = aus_base_freq * aus_base_sev * aus_loading
+
+aus_predicted = (aus_base_rate * apply(aus_rating, aus_train)
+                 * aus_train["Exposure"]).sum()
+aus_base_rate *= aus_train["ClaimAmount"].sum() / aus_predicted
+show_table(pd.DataFrame([{"Base rate (AUD per year)": f"{aus_base_rate:.2f}"}]))
+```
+
+```{python}
+#| label: tbl-aus-rating
+#| tbl-cap: "The Australian rating table (base bands = 1)"
+show_table(aus_rating.round(2))
+```
+
+The youngest drivers pay 1.74 times the base. Men claim no more often than women, but their claims cost 18% more. Coupes are 1.5 times sedans and utes 0.77 times.
+
+Using gender in pricing is allowed in Australia when it is backed by actuarial data, but it has been banned in the EU since December 2012.
+
+```{python}
+#| label: tbl-aus-gini
+#| tbl-cap: "Australian GLM and GBM compared on the test set"
+# GBM challenger: raw values, with the age groups as 0-5 to keep their order
+for d in [aus_train, aus_test]:
+    avg = (d["ClaimAmount"] / d["ClaimNb"].clip(lower=1)).clip(upper=aus_cap)
+    d["Capped"] = avg * d["ClaimNb"]
+    d["DrivAgeN"] = d["DrivAge"].cat.codes
+    d["VehAgeN"] = d["VehAge"].cat.codes
+    d["VehBodyC"] = d["VehBody"].astype("category")
+    d["GenderC"] = d["Gender"].astype("category")
+aus_features = ["DrivAgeN", "VehAgeN", "VehValue", "VehBodyC", "GenderC"]
+
+aus_params = {"objective": "tweedie", "tweedie_variance_power": 1.5,
+              "learning_rate": 0.03, "num_leaves": 15, "min_data_in_leaf": 300,
+              "feature_fraction": 0.8, "lambda_l2": 1.0, "verbose": -1,
+              "seed": 1}
+in_fit = np.random.default_rng(1).random(len(aus_train)) < 0.9
+aus_gbm = train_gbm(aus_train[in_fit], aus_train[~in_fit], aus_features,
+                    "Capped", aus_params)
+
+# Gini on the test set
+aus_test["glm"] = aus_base_rate * apply(aus_rating, aus_test) / aus_loading
+aus_test["gbm"] = aus_gbm.predict(aus_test[aus_features])
+exposure = aus_test["Exposure"]
+show_table(pd.DataFrame([{
+    "GLM Gini": gini(aus_test["Capped"], aus_test["glm"], exposure),
+    "GBM Gini": gini(aus_test["Capped"], aus_test["gbm"], exposure),
+}]).round(3))
+```
+
+```{python}
+#| label: tbl-aus-gini-gain
+#| tbl-cap: "Australian data: Gini gain of the GBM over the GLM, with a bootstrap interval"
+gini_gain(aus_test["Capped"], aus_test["gbm"], aus_test["glm"], exposure)
+```
+
+Both models rank risk far less well than in France (a Gini of 0.095 for the GLM against 0.324). The Australian data has no claims-history or location factor, and these were among the strongest French factors.
+
+The GBM's Gini is higher (0.134), but with only about 950 claims in the test set the bootstrap interval for the gain includes zero, so I would not conclude that it is better.
+
+## Conclusion
+
+**Findings**
+
+-   Bonus-malus is by far the strongest rating factor, with a 7.8 times spread between the best and worst bands.
+
+-   Once bonus-malus is in the model, driver age matters much less than the one-way charts suggest (1.2 times for drivers aged 18 to 20, against 3.2 times in the raw data).
+
+-   Only driver age, vehicle age and area explain claim size. The largest 0.3% of claims carry 30% of the cost, so they are capped and loaded for separately.
+
+-   The GLM rating table has a base rate of €108.29 a year and reproduces total claim cost on the training data.
+
+-   The GBM ranks risk better on the test set (Gini 0.361 against 0.324). The double lift chart shows the GLM overprices young drivers moving down the bonus-malus ladder and underprices drivers with a recent claim.
+
+**Limitations**
+
+-   The data is a public research dataset with no expense, competitor or retention data, so the loaded prices use assumed loadings.
+
+-   The large-loss loading is the same for every policy. A loading by segment, or a Pareto model for the tail, would be better.
+
+-   The relativities are not smoothed (bonus-malus 61-70 sits above 71-80).
+
+-   Model comparison used a single 80/20 split. The size of the GBM's advantage changes with the split, so cross-validation would be more reliable.
+
+-   The Australian data has no claims-history or location factor, which limits how well any model can rank risk.

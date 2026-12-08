@@ -1,0 +1,41 @@
+Policies 677,991 | exposure 358,483 yrs | claims 26,444 | frequency 0.0738 claims per year
+Total cost EUR 59.9m | mean claim EUR 2,266 | median EUR 1,172
+
+Number of policies by claim count:
+ClaimNb
+0.0     653047
+1.0      23571
+2.0       1298
+3.0         62
+4.0          5
+5.0          2
+6.0          1
+8.0          1
+9.0          1
+11.0         2
+16.0         1
+
+Exposure from 0.0027 to 2.01 yrs; 1,224 policies above 1 year
+Policies whose claim count doesn't match their claim amounts: 0
+Claim amounts with no matching policy: 0
+
+Claim amount percentiles (EUR):
+0.100       197.0
+0.250       686.0
+0.500      1172.0
+0.750      1212.0
+0.900      2768.0
+0.950      4765.0
+0.990     16451.0
+0.999    152223.0
+Largest 0.1% of claims (26) = 21.4% of total cost
+Largest 1.0% of claims (264) = 38.0% of total cost
+Largest claim EUR 4,075,401
+
+Most common claim amounts:
+ClaimAmount
+1204.00    4792
+1128.12    3056
+1172.00    2071
+1128.00     831
+602.00      433

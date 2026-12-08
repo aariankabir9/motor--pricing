@@ -1,0 +1,83 @@
+# A tibble: 1 x 3
+  n_policies n_claims n_claim_records
+       <int>    <dbl>           <int>
+1     677991    26405           26444
+# A tibble: 2 x 6
+  Set   exposure claims      cost   freq avg_claim
+  <chr>    <dbl>  <dbl>     <dbl>  <dbl>     <dbl>
+1 test    71906.   5290 10053592. 0.0736     1900.
+2 train  286438.  21115 49855625. 0.0737     2361.
+# A tibble: 63 x 4
+   factor     level                       exposure claims
+   <chr>      <chr>                          <dbl>  <dbl>
+ 1 DrivAge    18-20                          2054.    485
+ 2 DrivAge    21-22                          3218.    531
+ 3 DrivAge    23-25                          7695.    910
+ 4 DrivAge    26-29                         17647.   1492
+ 5 DrivAge    30-39                         65819.   4536
+ 6 DrivAge    40-49                         70113.   5230
+ 7 DrivAge    50-59                         63820.   4492
+ 8 DrivAge    60-69                         32072.   1986
+ 9 DrivAge    70+                           23999.   1453
+10 VehAge     0                             13349.    930
+11 VehAge     1-5                          107631.   7958
+12 VehAge     6-12                         106870.   8630
+13 VehAge     13-17                         46594.   3039
+14 VehAge     18+                           11992.    558
+15 VehPower   4                             48121.   3169
+16 VehPower   5                             54421.   4113
+17 VehPower   6                             66068.   5128
+18 VehPower   7                             62134.   4409
+19 VehPower   8                             18086.   1290
+20 VehPower   9-10                          24530.   1940
+21 VehPower   11+                           13078.   1066
+22 BonusMalus 50                           179922.   9240
+23 BonusMalus 51-55                         19557.   1301
+24 BonusMalus 56-60                         18716.   1552
+25 BonusMalus 61-70                         21247.   2515
+26 BonusMalus 71-80                         21254.   2227
+27 BonusMalus 81-90                         12210.   1378
+28 BonusMalus 91-100                        10658.   1896
+29 BonusMalus 101+                           2873.   1006
+30 Area       A                             49501.   2686
+31 Area       B                             34417.   2144
+32 Area       C                             83414.   5676
+33 Area       D                             61614.   5158
+34 Area       E                             50992.   4831
+35 Area       F                              6500.    620
+36 VehBrand   B1                            76031.   5438
+37 VehBrand   B10                            7635.    603
+38 VehBrand   B11                            5482.    539
+39 VehBrand   B12                           51809.   3332
+40 VehBrand   B13                            5436.    431
+41 VehBrand   B14                            1819.    109
+42 VehBrand   B2                            75758.   5481
+43 VehBrand   B3                            22859.   1948
+44 VehBrand   B4                            11037.    902
+45 VehBrand   B5                            15983.   1344
+46 VehBrand   B6                            12590.    988
+47 VehGas     Diesel                       136422.  10796
+48 VehGas     Regular                      150016.  10319
+49 Region     Aquitaine                     11407.    828
+50 Region     Basse-Normandie                5341.    358
+51 Region     Bourgogne                      4037.    262
+52 Region     Bretagne                      22198.   1500
+53 Region     Centre                        82105.   5203
+54 Region     Ile-de-France                 24144.   2042
+55 Region     Languedoc-Roussillon          11777.    818
+56 Region     Lorraine                       6446.    370
+57 Region     Midi-Pyrenees                  5572.    294
+58 Region     Nord-Pas-de-Calais             9206.    741
+59 Region     Other                         12929.    979
+60 Region     Pays-de-la-Loire              17571.   1299
+61 Region     Poitou-Charentes               8901.    631
+62 Region     Provence-Alpes-Cotes-D'Azur   28577.   2401
+63 Region     Rhone-Alpes                   36226.   3389
+# A tibble: 5 x 3
+  a        b              v
+  <chr>    <chr>      <dbl>
+1 Area     Region     0.315
+2 VehPower VehGas     0.299
+3 DrivAge  BonusMalus 0.280
+4 VehAge   VehBrand   0.250
+5 VehPower VehBrand   0.182

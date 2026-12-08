@@ -1,0 +1,1277 @@
+---
+title: "Motor Insurance Pricing Project"
+author: "Aarian Kabir"
+format:
+  typst:
+    toc: true
+    df-print: kable
+  html:
+    embed-resources: true
+    toc: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+  echo: false
+---
+
+```{r}
+library(lightgbm)
+library(tidyverse)
+library(nanoparquet)
+library(jsonlite)
+
+theme_set(theme_bw())
+options(scipen = 999)                   # no scientific notation in tables
+
+# Round a table of factor tests for display (tiny p-values show as <0.001)
+tidy_tests <- function(tests) {
+  tests |> mutate(`deviance drop` = round(`deviance drop`, 1),
+                  `p-value` = scales::pvalue(`p-value`, accuracy = 0.001))
+}
+
+# Plain names for the factors and columns, used in the tables and charts
+factor_names <- c(
+  DrivAge = "Driver age", VehAge = "Vehicle age", VehPower = "Vehicle power",
+  BonusMalus = "Bonus-malus", Area = "Area",
+  Density = "Density (people per sq km)", VehBrand = "Vehicle brand",
+  VehGas = "Fuel", Region = "Region", VehValue_b = "Vehicle value (AUD)",
+  VehBody = "Body type", Gender = "Gender")
+headings <- c(
+  Factor = "factor", Band = "band", Parameters = "parameters",
+  `Deviance drop` = "deviance drop", `P-value` = "p-value",
+  Relativity = "rel", `Lower 95%` = "lo", `Upper 95%` = "hi",
+  `One-way relativity` = "one_way", `Frequency relativity` = "rel_freq",
+  `Severity relativity` = "rel_sev", `Data set` = "Set")
+
+# Show a table with plain names instead of the names in the code
+show_table <- function(df) {
+  df |>
+    ungroup() |>
+    rename(any_of(headings)) |>
+    mutate(across(starts_with("Factor"), \(x) unname(factor_names[x])))
+}
+
+freq <- read_parquet("data/freMTPL2freq.parquet")
+sev <- read_parquet("data/freMTPL2sev.parquet")
+
+# Policy IDs are stored as text (one is written as "1e+05"),
+# so convert them to numbers
+freq <- freq |> mutate(IDpol = as.numeric(as.character(IDpol)))
+sev <- sev |> mutate(IDpol = as.numeric(as.character(IDpol)))
+```
+
+The project aims to price motor insurance by estimating the expected yearly claim cost of each policy from its rating factors, such as driver age, claims record, car and location. I fit claim frequency and claim severity GLMs to 677,991 French third-party liability policies (freMTPL2) and combine them into a rating table and a quote calculator.
+
+I then compare the GLM with a GBM to see what it misses, and rerun the same steps on Australian data to check that the approach works elsewhere.
+
+## Stage 1: Explore the data
+
+```{r}
+#| label: tbl-portfolio
+#| tbl-cap: "French portfolio: policies, exposure and claims"
+# Stage 1
+# Headline numbers: the portfolio
+freq |>
+  summarise(Policies = n(),
+            `Exposure (years)` = round(sum(Exposure)),
+            Claims = sum(ClaimNb),
+            `Claims per year` = round(sum(ClaimNb) / sum(Exposure), 3))
+```
+
+```{r}
+#| label: tbl-claim-cost
+#| tbl-cap: "French claim costs (EUR)"
+# Headline numbers: claim costs (EUR)
+sev |>
+  summarise(`Total cost (millions)` = round(sum(ClaimAmount) / 1e6, 1),
+            `Mean claim` = round(mean(ClaimAmount)),
+            `Median claim` = round(median(ClaimAmount)),
+            `Largest claim` = round(max(ClaimAmount)))
+```
+
+There are 677,991 policies covering 358,483 years of exposure, with 26,444 claims. That corresponds to a claim frequency of 0.074 claims per policy-year, or about one claim every 13.5 years.
+
+The mean claim (€2,266) is almost double the median (€1,172), which shows that a few very large claims are pulling the average up. The largest single claim is €4.08m.
+
+```{r}
+#| label: tbl-claim-count
+#| tbl-cap: "Number of policies by claim count"
+# Number of policies by claim count
+freq |> count(`Claims on the policy` = ClaimNb, name = "Policies")
+```
+
+```{r}
+#| label: tbl-exposure
+#| tbl-cap: "Exposure per policy (years on cover)"
+# Exposure in years
+freq |>
+  summarise(Mean = mean(Exposure), `Standard deviation` = sd(Exposure),
+            Minimum = min(Exposure), Median = median(Exposure),
+            Maximum = max(Exposure)) |>
+  round(3)
+```
+
+Most policies have no claims. A handful have 5 to 16 claims in a year, which is not realistic for a private car and is most likely a data error. Exposure should be at most one year, but the maximum is 2.01.
+
+```{r}
+#| label: tbl-data-checks
+#| tbl-cap: "Data checks: exposure, and whether the policy and claim files agree"
+# Do the two files agree?
+# Compare each policy's claim count with its number of claim amounts
+amounts <- freq |>
+  left_join(count(sev, IDpol), by = "IDpol") |>
+  mutate(n = replace_na(n, 0))
+
+tibble(
+  `Policies with exposure above 1 year` = sum(freq$Exposure > 1),
+  `Policies where claim counts don't match` =
+    sum(amounts$ClaimNb != amounts$n),
+  `Claim amounts with no policy` = sum(!sev$IDpol %in% freq$IDpol))
+```
+
+1,224 policies have more than a year of exposure, which I fix in Stage 2. Every claim count matches the number of claim amounts, and every claim belongs to a policy, so the two files can be linked safely.
+
+```{r}
+#| label: tbl-percentiles
+#| tbl-cap: "Claim amount percentiles (EUR)"
+# Claim amount percentiles (EUR)
+cost <- sev$ClaimAmount
+p <- c(0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99, 0.999)
+tibble(Percentile = paste0(100 * p, "%"),
+       `Claim amount (EUR)` = round(quantile(cost, p)))
+```
+
+```{r}
+#| label: tbl-largest
+#| tbl-cap: "Share of total claim cost from the largest claims"
+# Share of total cost from the largest claims
+largest <- sort(cost, decreasing = TRUE)
+n <- length(largest)
+tibble(
+  `Largest 0.1% of claims` = sum(head(largest, n * 0.001)) / sum(cost),
+  `Largest 1% of claims` = sum(head(largest, n * 0.01)) / sum(cost)) |>
+  round(2)
+```
+
+Claim sizes are right skewed. The largest 0.1% of claims (26 claims) make up 21% of the total cost, and the largest 1% make up 38%. This is why the severity model in Stage 4 needs a cap on large claims.
+
+```{r}
+#| label: tbl-common
+#| tbl-cap: "The five most common claim amounts (EUR)"
+# Most common claim amounts
+sev |>
+  count(`Claim amount (EUR)` = round(ClaimAmount, 2),
+        name = "Number of claims", sort = TRUE) |>
+  head(5)
+```
+
+About 11,000 claims sit at a few exact amounts near €1,130 to €1,200. These look like fixed-fee settlements between insurers rather than measured repair costs.
+
+```{r}
+#| fig-width: 14
+#| fig-height: 11
+# One-way charts: observed claim frequency for each rating factor
+# (rough bands, just for the charts)
+charts <- c("DrivAge", "VehAge", "BonusMalus", "VehPower", "Area",
+            "Density", "VehBrand", "VehGas", "Region")
+average <- sum(freq$ClaimNb) / sum(freq$Exposure)
+
+freq |>
+  mutate(DrivAge = cut(DrivAge, c(17, seq(19, 84, 5), 120),
+                       labels = c("18-19", paste0(seq(20, 80, 5), "-",
+                                                  seq(24, 84, 5)), "85+")),
+         VehAge = if_else(VehAge >= 20, "20+", as.character(VehAge)),
+         VehPower = if_else(VehPower >= 13, "13+", as.character(VehPower)),
+         BonusMalus = cut(BonusMalus, c(49, 50, 60, 70, 80, 90, 100, 230),
+                          labels = c("50", "51-60", "61-70", "71-80",
+                                     "81-90", "91-100", "101+")),
+         Density = cut(Density, c(0, 9, 99, 999, 9999, Inf),
+                       labels = c("1-9", "10-99", "100-999", "1000-9999",
+                                  "10000+")),
+         across(all_of(charts), as.character)) |>
+  pivot_longer(all_of(charts), names_to = "factor", values_to = "band") |>
+  group_by(factor, band) |>
+  summarise(frequency = sum(ClaimNb) / sum(Exposure), .groups = "drop") |>
+  mutate(factor = factor(factor, levels = charts,
+                         labels = factor_names[charts]),
+         band = factor(band, levels = str_sort(unique(band),
+                                             numeric = TRUE))) |>
+  ggplot(aes(band, frequency, group = 1)) +
+  geom_hline(yintercept = average, linetype = "dashed", colour = "grey50") +
+  geom_line(colour = "steelblue") +
+  geom_point(colour = "steelblue") +
+  facet_wrap(~factor, scales = "free") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5)) +
+  labs(x = NULL, y = "Claims per year",
+       title = paste0("Observed claim frequency by rating factor ",
+                      "(dashed line = average ", round(average, 3), ")"))
+```
+
+Bonus-malus has the clearest effect. Drivers at 50 (the best record) claim about 0.05 times a year, while those above 100 claim about 0.35 times.
+
+Young drivers claim far more than average, and the effect has mostly gone by about age 30. Urban areas (E and F) claim more, and cars older than about 12 years claim less.
+
+Area and Density show the same pattern because Area is just density in bands. Diesel cars claim a bit more than petrol cars, probably because diesel drivers travel further.
+
+These are one-way charts, so each factor also picks up the effect of the others. For example, young drivers also tend to have a high bonus-malus. The GLM in Stage 3 separates these effects.
+
+```{r}
+# Claim amounts on a log scale
+ggplot(sev, aes(ClaimAmount)) +
+  geom_histogram(bins = 80, fill = "steelblue") +
+  scale_x_log10(breaks = 10^(0:6),
+                labels = c("1", "10", "100", "1k", "10k", "100k", "1m")) +
+  labs(x = "Claim amount (EUR)", y = "Number of claims",
+       title = "Claim amounts")
+```
+
+On a log scale, claim amounts are roughly bell-shaped, with a tall spike at the fixed-fee amounts near €1,200 and a long tail to the right.
+
+## Stage 2: Clean the data and band the factors
+
+```{r}
+# Stage 2
+# Fix data errors: a policy record can't exceed 1 year,
+# and 5-16 claims in a year are almost surely errors
+freq <- freq |>
+  mutate(Exposure = pmin(Exposure, 1),
+         ClaimNb = pmin(ClaimNb, 4))
+```
+
+I cap exposure at one year (1,224 policies) and claim counts at four (9 policies, 39 claims). All claim amounts are kept for the severity model.
+
+```{r}
+factors <- c("DrivAge", "VehAge", "VehPower", "BonusMalus",
+             "Area", "VehBrand", "VehGas", "Region")
+small_regions <- c("Franche-Comte", "Champagne-Ardenne", "Alsace", "Corse",
+                   "Auvergne", "Limousin", "Haute-Normandie", "Picardie")
+
+# Raw rating factors -> the bands used in the models
+band <- function(df) {
+  df |> mutate(
+    DrivAge = cut(DrivAge, c(17, 20, 22, 25, 29, 39, 49, 59, 69, 120),
+                  labels = c("18-20", "21-22", "23-25", "26-29", "30-39",
+                             "40-49", "50-59", "60-69", "70+")),
+    VehAge = cut(VehAge, c(-1, 0, 5, 12, 17, 120),
+                 labels = c("0", "1-5", "6-12", "13-17", "18+")),
+    VehPower = cut(VehPower, c(3, 4, 5, 6, 7, 8, 10, 20),
+                   labels = c("4", "5", "6", "7", "8", "9-10", "11+")),
+    BonusMalus = cut(BonusMalus, c(49, 50, 55, 60, 70, 80, 90, 100, 250),
+                     labels = c("50", "51-55", "56-60", "61-70", "71-80",
+                                "81-90", "91-100", "101+")),
+    Region = if_else(Region %in% small_regions, "Other", Region))
+}
+
+policies <- band(freq) |> select(IDpol, Exposure, ClaimNb, all_of(factors))
+```
+
+Each continuous factor is grouped into bands based on the one-way charts: narrow bands where the risk changes quickly (young drivers) and wide bands where it is flat.
+
+Area is kept and Density is dropped, since Area is just density in six bands. Eight small regions, each with less than 5,000 years of exposure, are merged into "Other".
+
+I wrote the banding as a function so the quote calculator in Stage 7 uses exactly the same bands.
+
+```{r}
+#| label: tbl-split
+#| tbl-cap: "Training and test sets compared"
+# Total claim cost per policy
+claim_cost <- sev |>
+  group_by(IDpol) |>
+  summarise(ClaimCost = sum(ClaimAmount))
+
+# 80/20 train/test split, drawn at random once and saved so it is the same
+# every time ("fit" and "val" are the two parts of the training data that
+# the GBM uses in Stage 6)
+parts <- readRDS("data/split.rds")
+
+policies <- policies |>
+  left_join(claim_cost, by = "IDpol") |>
+  mutate(ClaimCost = replace_na(ClaimCost, 0),
+         Part = parts$france,
+         Set = if_else(Part == "test", "test", "train"))
+train <- policies |> filter(Set == "train")
+test <- policies |> filter(Set == "test")
+
+# One row per claim, with its policy's bands (for the severity model)
+claims <- sev |>
+  inner_join(select(policies, IDpol, Set, all_of(factors)), by = "IDpol")
+
+policies |>
+  group_by(Set) |>
+  summarise(across(c(Exposure, ClaimNb, ClaimCost), sum)) |>
+  transmute(Set, `Exposure (years)` = round(Exposure), Claims = ClaimNb,
+            `Claim cost (EUR)` = round(ClaimCost),
+            `Claims per year` = round(ClaimNb / Exposure, 3),
+            `Average claim (EUR)` = round(ClaimCost / ClaimNb)) |>
+  show_table()
+```
+
+80% of policies are used to fit the models and 20% are held back as a test set. The two sets look alike, with claim frequencies of 0.073 and 0.075 and average claims of €2,265 and €2,283.
+
+```{r}
+#| label: tbl-thinnest
+#| tbl-cap: "Exposure in the smallest band of each factor (training data)"
+# Exposure in the thinnest band of each factor (training data)
+train |>
+  pivot_longer(all_of(factors), names_to = "factor", values_to = "band",
+               values_transform = as.character) |>
+  group_by(factor, band) |>
+  summarise(exposure = sum(Exposure), .groups = "drop") |>
+  group_by(factor) |>
+  slice_min(exposure) |>
+  mutate(exposure = round(exposure)) |>
+  rename(`Exposure (years)` = exposure) |>
+  show_table()
+```
+
+The thinnest bands are in vehicle brand (1,818 years), driver age 18-20 (2,077 years) and bonus-malus 101+ (2,891 years). They are small, but each still holds around a hundred claims or more, which is enough for a stable estimate.
+
+```{r}
+#| label: tbl-cramer
+#| tbl-cap: "The five most related pairs of factors (0 = unrelated, 1 = the same information)"
+# Cramer's V: how strongly two factors move together
+# (0 = unrelated, 1 = the same information)
+cramers_v <- function(a, b) {
+  counts <- table(train[[a]], train[[b]])
+  chi2 <- chisq.test(counts, correct = FALSE)$statistic
+  sqrt(chi2 / (sum(counts) * (min(dim(counts)) - 1)))
+}
+
+pairs <- combn(factors, 2)
+tibble(`Factor 1` = pairs[1, ], `Factor 2` = pairs[2, ],
+       `Cramer's V` = map2_dbl(pairs[1, ], pairs[2, ], cramers_v)) |>
+  arrange(desc(`Cramer's V`)) |>
+  mutate(`Cramer's V` = round(`Cramer's V`, 2)) |>
+  head(5) |>
+  show_table()
+```
+
+No two factors carry the same information (all are below 0.35). The strongest pairs are Area and Region (0.32), power and fuel (0.30), and driver age and bonus-malus (0.28).
+
+The age and bonus-malus factor is important, as it is why the one-way charts overstate the young-driver effect.
+
+## Stage 3: Claim frequency GLM
+
+Claim counts are modelled with a Poisson GLM with a log link. The log link makes the factors multiply, so the model turns straight into a rating table: expected claims per year = base frequency × a relativity for each factor.
+
+log(Exposure) is included as an offset, a term with its coefficient fixed at 1, so a policy with half a year of cover is expected to have half the claims.
+
+Each factor's base band is the band with the most exposure, and every other band's relativity is measured against it.
+
+The helper functions below are written once, because the same steps are used again for severity (Stage 4) and the Australian data (Stage 8).
+
+```{r}
+# Stage 3
+# Base band of each factor = the band with the most weight
+base_bands <- function(data, factors, weight) {
+  sapply(factors, \(v) {
+    totals <- tapply(data[[weight]], data[[v]], sum)
+    names(which.max(totals))
+  })
+}
+
+# Make each factor's base band its first level (the GLM reference)
+set_base <- function(data, base) {
+  for (v in names(base)) {
+    data[[v]] <- relevel(factor(data[[v]]), ref = base[[v]])
+  }
+  data
+}
+
+# Drop the weakest factor while its p-value is above 5%. drop1() refits the
+# GLM without each factor and tests the drop in deviance (scaled by the
+# dispersion) with chi-square.
+backward <- function(model) {
+  repeat {
+    tests <- drop1(model, test = "Chisq")[-1, ]
+    p <- tests[["Pr(>Chi)"]]
+    if (max(p) < 0.05) break
+    worst <- rownames(tests)[which.max(p)]
+    model <- update(model, paste(". ~ . -", worst))
+  }
+  tests <- tibble(factor = rownames(tests), parameters = tests$Df,
+                  `deviance drop` = tests$Deviance - deviance(model),
+                  `p-value` = p)
+  list(model = model, tests = tests)
+}
+
+# exp(coefficient) = each band's multiplier vs the base band, with a 95%
+# confidence interval. The base band itself is 1.
+relativities <- function(model, data, weight) {
+  est <- exp(cbind(coef(model), confint.default(model)))
+  map(names(model$xlevels), \(v) {
+    totals <- tapply(data[[weight]], data[[v]], sum)
+    rows <- match(paste0(v, names(totals)), rownames(est))
+    tibble(factor = v, band = names(totals), weight = as.numeric(totals),
+           rel = est[rows, 1], lo = est[rows, 2], hi = est[rows, 3])
+  }) |>
+    bind_rows() |>
+    mutate(across(c(rel, lo, hi), \(x) replace_na(x, 1)))
+}
+
+# Multiply each policy's relativities together, one per factor
+apply_table <- function(table, data) {
+  result <- rep(1, nrow(data))
+  for (v in unique(table$factor)) {
+    t <- table[table$factor == v, ]
+    result <- result * t$rel[match(data[[v]], t$band)]
+  }
+  result
+}
+```
+
+```{r}
+#| label: tbl-freq-tests
+#| tbl-cap: "Frequency GLM: how much worse the fit gets without each factor"
+# Base band of each factor = the band with the most exposure
+base <- base_bands(train, factors, "Exposure")
+
+# Policies with identical factors are added together. The Poisson estimates
+# are exactly the same, but there are far fewer rows, so it is much faster.
+grouped <- train |>
+  group_by(across(all_of(factors))) |>
+  summarise(across(c(ClaimNb, Exposure), sum), .groups = "drop") |>
+  set_base(base)
+
+freq_fit <- glm(ClaimNb ~ DrivAge + VehAge + VehPower + BonusMalus + Area +
+                  VehBrand + VehGas + Region + offset(log(Exposure)),
+                family = quasipoisson, data = grouped) |>
+  backward()
+freq_model <- freq_fit$model
+
+freq_fit$tests |>
+  arrange(desc(`deviance drop`)) |>
+  tidy_tests() |>
+  show_table()
+```
+
+Every factor is highly significant: removing any one of them makes the fit clearly worse (all p-values are below 0.0001). Bonus-malus is by far the most important, followed by driver age.
+
+```{r}
+#| label: tbl-freq-base
+#| tbl-cap: "Frequency GLM: base frequency and dispersion"
+base_freq <- exp(coef(freq_model)[["(Intercept)"]])
+tibble(`Base frequency (claims per year)` = round(base_freq, 3),
+       Dispersion = round(summary(freq_model)$dispersion, 2))
+```
+
+A policy in every base band is expected to claim 0.051 times a year. The dispersion is 1.56, so claims vary more than a pure Poisson model allows (overdispersion).
+
+Estimating the dispersion (quasi-Poisson) leaves the relativities unchanged but makes the confidence intervals about 25% wider, and more honest.
+
+```{r}
+#| label: tbl-freq-rel
+#| tbl-cap: "Frequency relativities for driver age and bonus-malus (base band = 1)"
+# Relativities, next to the raw one-way relativities
+one_way <- map(factors, \(v) {
+  observed <- tapply(train$ClaimNb, train[[v]], sum) /
+    tapply(train$Exposure, train[[v]], sum)
+  tibble(factor = v, band = names(observed),
+         one_way = as.numeric(observed / observed[base[[v]]]))
+}) |>
+  bind_rows()
+
+freq_rel <- relativities(freq_model, train, "Exposure") |>
+  left_join(one_way, by = c("factor", "band"))
+
+freq_rel |>
+  filter(factor %in% c("DrivAge", "BonusMalus")) |>
+  mutate(weight = round(weight),
+         across(where(is.numeric), \(x) round(x, 2))) |>
+  rename(`Exposure (years)` = weight) |>
+  show_table()
+```
+
+Bonus-malus 101+ claims 7.8 times as often as the best band.
+
+The driver-age effect is much smaller in the GLM than in the one-way: drivers aged 18 to 20 are 3.2 times the base in the raw data, but only 1.2 times once bonus-malus is in the model. New drivers start at bonus-malus 100, so bonus-malus already explains most of their extra risk.
+
+```{r}
+#| fig-width: 14
+#| fig-height: 12
+# One chart per factor: relativity with its 95% interval, and the one-way
+freq_rel |>
+  mutate(factor = factor_names[factor],
+         across(c(factor, band), fct_inorder)) |>
+  ggplot(aes(band, rel)) +
+  geom_hline(yintercept = 1, linetype = "dashed", colour = "grey50") +
+  geom_point(aes(y = one_way), colour = "grey60", size = 2) +
+  geom_errorbar(aes(ymin = lo, ymax = hi), colour = "steelblue", width = 0.3) +
+  geom_point(colour = "steelblue", size = 2) +
+  facet_wrap(~factor, scales = "free") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5)) +
+  labs(x = NULL, y = "Relativity",
+       title = paste("Claim frequency GLM: relativity vs base band with",
+                     "95% interval (blue), one-way (grey)"))
+```
+
+Most factors have sensible shapes. Bonus-malus 61-70 sits slightly above 71-80, which I would smooth before using the table for real prices.
+
+```{r}
+#| label: tbl-freq-check
+#| tbl-cap: "Frequency GLM: predicted and actual claims"
+# Does it predict the test set as well as the training set?
+poisson_deviance <- function(actual, predicted) {
+  sum(poisson()$dev.resids(actual, predicted, 1))
+}
+average <- sum(train$ClaimNb) / sum(train$Exposure)
+
+policies |>
+  mutate(predicted = Exposure * base_freq * apply_table(freq_rel, policies)) |>
+  group_by(Set) |>
+  summarise(
+    `Predicted claims` = round(sum(predicted)),
+    `Actual claims` = sum(ClaimNb),
+    `Share of deviance explained` =
+      round(1 - poisson_deviance(ClaimNb, predicted) /
+              poisson_deviance(ClaimNb, Exposure * average), 3)) |>
+  show_table()
+```
+
+The model explains 5.0% of the deviance on both the training and the test data, so it is not overfitting. That sounds low, but it is normal for claim counts: most policies have no claim in a year whatever their risk.
+
+On the test set it predicts 5,243 claims against 5,387 actual (2.7% low), because the test set happens to have a slightly higher claim frequency.
+
+## Stage 4: Claim severity GLM
+
+```{r}
+#| label: tbl-caps
+#| tbl-cap: "Effect of capping claims at different amounts (training data)"
+# Stage 4
+# How much of the cost sits above different caps?
+sev_train <- claims |> filter(Set == "train")
+sev_test <- claims |> filter(Set == "test")
+amount <- sev_train$ClaimAmount
+
+tibble(cap = c(10000, 20000, 50000, 100000, 200000)) |>
+  rowwise() |>
+  mutate(`Claims above cap` = sum(amount > cap),
+         `Share of claims above cap` = round(mean(amount > cap), 4),
+         `Share of cost above cap` =
+           round(sum(pmax(amount - cap, 0)) / sum(amount), 2)) |>
+  rename(`Cap (EUR)` = cap)
+```
+
+A cap at €50,000 affects only 67 claims (0.3%), but the cost above the cap is 23% of all claim costs. These claims are too few and too random to model by rating factor, so I cap them.
+
+```{r}
+#| label: tbl-loading
+#| tbl-cap: "Large-loss loading (total cost ÷ capped cost)"
+cap <- 50000
+sev_train <- sev_train |> mutate(Capped = pmin(ClaimAmount, cap))
+sev_test <- sev_test |> mutate(Capped = pmin(ClaimAmount, cap))
+loading <- sum(amount) / sum(sev_train$Capped)
+tibble(`Large-loss loading` = round(loading, 3))
+```
+
+Total cost ÷ capped cost = 1.299. This large-loss loading adds the cost above the cap back into the price, spread evenly over all policies.
+
+```{r}
+#| label: tbl-sev-tests
+#| tbl-cap: "Severity GLM: how much worse the fit gets without each factor"
+# Gamma GLM (log link) on capped claim amounts,
+# dropping the factors that don't explain claim size
+sev_train$n <- 1                        # each row is one claim
+sev_base <- base_bands(sev_train, factors, "n")
+sev_data <- set_base(sev_train, sev_base)
+
+sev_fit <- glm(Capped ~ DrivAge + VehAge + VehPower + BonusMalus + Area +
+                 VehBrand + VehGas + Region,
+               family = Gamma(link = "log"), data = sev_data,
+               epsilon = 1e-12) |>      # run until fully converged
+  backward()
+sev_model <- sev_fit$model
+
+tidy_tests(sev_fit$tests) |> show_table()
+```
+
+Claim amounts are positive and right-skewed, so I use a Gamma GLM with a log link. After dropping the factors that don't explain claim size (brand, fuel, region, power and bonus-malus), three are left: driver age, vehicle age and area.
+
+```{r}
+#| label: tbl-sev-rel
+#| tbl-cap: "Severity relativities (base band = 1)"
+sev_rel <- relativities(sev_model, sev_train, "n")
+sev_rel |>
+  mutate(across(where(is.numeric), \(x) round(x, 2))) |>
+  rename(Claims = weight) |>
+  show_table()
+```
+
+Drivers aged 18 to 20 have claims 60% larger than the base band. Claims in the most urban area (F) are 23% smaller, probably because city crashes happen at lower speeds.
+
+Bonus-malus is not in the severity model: it predicts how often people claim, not how much each claim costs.
+
+```{r}
+#| label: tbl-sev-check
+#| tbl-cap: "Severity GLM: actual and predicted average claim, capped at EUR 50,000"
+# Does it predict the average claim on the test set?
+base_sev <- exp(coef(sev_model)[["(Intercept)"]])
+tibble(
+  Set = c("train", "test"),
+  `Actual average claim (EUR)` = c(mean(sev_train$Capped),
+                                   mean(sev_test$Capped)),
+  `Predicted average claim (EUR)` = c(
+    mean(base_sev * apply_table(sev_rel, sev_train)),
+    mean(base_sev * apply_table(sev_rel, sev_test)))) |>
+  mutate(across(where(is.numeric), round)) |>
+  show_table()
+```
+
+The model's average matches the training data exactly. On the test set the actual average capped claim is €1,809 against €1,740 predicted. That 4% gap is within the noise for about 5,400 skewed claims.
+
+```{r}
+# Mean excess plot: average amount above u, for claims bigger than u
+tibble(u = quantile(amount, seq(0.5, 0.999, length.out = 80))) |>
+  mutate(excess = map_dbl(u, \(v) mean(amount[amount > v] - v))) |>
+  ggplot(aes(u, excess)) +
+  geom_line(colour = "steelblue") +
+  geom_vline(xintercept = cap, linetype = "dashed", colour = "grey50") +
+  scale_x_log10(labels = scales::comma) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(x = "Threshold u (EUR, log scale)", y = "Mean excess (EUR)",
+       title = "Mean excess plot (dashed line = EUR 50k cap)")
+```
+
+The mean excess keeps rising as the threshold grows, which means the tail is heavy: the bigger the claim, the bigger the expected amount above it. This supports capping the large claims and loading for them separately.
+
+## Stage 5: Pure premium and rating table
+
+Because both models use a log link, frequency × severity is still a product of relativities. So each band gets one combined relativity, and pure premium = base rate × the relativity of each factor.
+
+```{r}
+#| label: tbl-base-rate
+#| tbl-cap: "Base rate before calibration"
+# Stage 5
+# One rating table: relativity = frequency rel x severity rel.
+# Severity is re-based so each factor's base band is exactly 1.
+combine <- function(freq_rel, sev_rel, base) {
+  # Every band from either model. A factor missing from a model gets a
+  # relativity of 1 for that model.
+  rating <- full_join(select(freq_rel, factor, band, rel_freq = rel),
+                      select(sev_rel, factor, band, rel_sev = rel),
+                      by = c("factor", "band")) |>
+    replace_na(list(rel_freq = 1, rel_sev = 1)) |>
+    group_by(factor) |>
+    mutate(sev_at_base = rel_sev[band == base[factor]],
+           rel_sev = rel_sev / sev_at_base,
+           rel = rel_freq * rel_sev) |>
+    ungroup()
+
+  rebase <- prod(distinct(rating, factor, sev_at_base)$sev_at_base)
+  list(table = select(rating, -sev_at_base), rebase = rebase)
+}
+
+combined <- combine(freq_rel, sev_rel, base)
+rating <- combined$table
+
+# Severity at the frequency model's base bands
+base_sev <- base_sev * combined$rebase
+base_rate <- base_freq * base_sev * loading
+tibble(`Base frequency (claims per year)` = round(base_freq, 4),
+       `Base severity (EUR per claim)` = round(base_sev),
+       `Large-loss loading` = round(loading, 3),
+       `Base rate (EUR per year)` = round(base_rate, 2))
+```
+
+The severity model used different base bands (for example vehicle age 6-12), so it is re-based to the frequency model's base bands. The base rate is 0.0507 claims × €1,641 per claim × 1.299 loading = €108.11 a year.
+
+```{r}
+#| label: tbl-calibration
+#| tbl-cap: "Calibration factor and final base rate"
+# Calibrate: total predicted cost must equal total actual cost (training data)
+predicted <- sum(base_rate * apply_table(rating, train) * train$Exposure)
+calibration <- sum(train$ClaimCost) / predicted
+base_rate <- base_rate * calibration
+tibble(`Calibration factor` = round(calibration, 4),
+       `Base rate (EUR per year)` = round(base_rate, 2))
+```
+
+```{r}
+#| label: tbl-cost-check
+#| tbl-cap: "Predicted and actual claim cost"
+# Pure premium per policy-year, and how well it matches the actual cost
+policies$PP <- base_rate * apply_table(rating, policies)
+
+policies |>
+  group_by(Set) |>
+  summarise(`Predicted cost (EUR millions)` = sum(PP * Exposure) / 1e6,
+            `Actual cost (EUR millions)` = sum(ClaimCost) / 1e6,
+            `Average pure premium (EUR per year)` =
+              round(weighted.mean(PP, Exposure))) |>
+  mutate(across(where(is.numeric), \(x) round(x, 2))) |>
+  show_table()
+```
+
+A small calibration factor (1.0017) makes the total predicted cost equal the actual cost on the training data, giving a base rate of €108.29.
+
+On the test set the table predicts €11.88m against €12.30m actual (3% low), mostly because the test set has a slightly higher claim frequency. The average pure premium is €166 a year.
+
+```{r}
+#| label: tbl-rating
+#| tbl-cap: "The rating table (base bands = 1)"
+# The rating table (base bands = 1)
+rating |>
+  mutate(across(where(is.numeric), \(x) round(x, 2))) |>
+  show_table()
+```
+
+```{r}
+# Spread of each factor: highest relativity / lowest relativity
+rating |>
+  group_by(factor) |>
+  summarise(spread = max(rel) / min(rel)) |>
+  ggplot(aes(spread, fct_reorder(factor_names[factor], spread))) +
+  geom_col(fill = "steelblue") +
+  labs(x = "Highest relativity / lowest relativity", y = NULL,
+       title = "Spread of each factor (highest band / lowest band)")
+```
+
+Bonus-malus has by far the widest spread (7.8 times between its best and worst band), followed by driver age (3.0) and vehicle age (2.1).
+
+```{r}
+ggplot(policies, aes(PP, weight = Exposure)) +
+  geom_histogram(bins = 80, fill = "steelblue") +
+  scale_x_log10() +
+  labs(x = "Pure premium (EUR per year, log scale)", y = "Exposure (years)",
+       title = "Pure premium across the portfolio")
+```
+
+Most policies have a pure premium between €80 and €250 a year, with a long tail of young drivers and drivers with poor records.
+
+## Stage 6: GBM challenger
+
+A GBM (gradient boosting machine) builds hundreds of small decision trees, each one correcting the errors of the trees before it. It finds curves and interactions on its own, but it doesn't give a simple rating table.
+
+I use it as a challenger, to see what the GLM misses. The GBM gets the raw values (exact age, exact bonus-malus, density) and chooses its own splits.
+
+```{r}
+# Stage 6
+# Raw (unbanded) factors for the GBM, with the categories as numbers
+raw <- freq |>
+  transmute(IDpol, DrivAge_raw = DrivAge, VehAge_raw = VehAge,
+            VehPower_raw = VehPower, BonusMalus_raw = BonusMalus,
+            LogDensity = log(Density),
+            VehBrand_raw = as.integer(factor(VehBrand)) - 1,
+            VehGas_raw = as.integer(factor(VehGas)) - 1,
+            Region_raw = as.integer(factor(Region)) - 1)
+features <- setdiff(names(raw), "IDpol")
+categories <- c("VehBrand_raw", "VehGas_raw", "Region_raw")
+
+# Claim cost per policy, capped at EUR 50k per claim
+capped <- claims |>
+  group_by(IDpol) |>
+  summarise(Capped = sum(pmin(ClaimAmount, cap)))
+
+df <- policies |>
+  left_join(capped, by = "IDpol") |>
+  left_join(raw, by = "IDpol") |>
+  mutate(Capped = replace_na(Capped, 0))
+
+# 90% of the training data grows the trees, 10% decides when to stop
+fit <- df |> filter(Part == "fit")
+val <- df |> filter(Part == "val")
+```
+
+```{r}
+#| label: tbl-trees
+#| tbl-cap: "Number of trees in each GBM"
+# GBM on a rate per year, weighted by exposure (like the GLM's offset).
+# Trees are added until the validation set stops improving.
+train_gbm <- function(fit, val, features, categories, target, params) {
+  dataset <- function(d) {
+    lgb.Dataset(as.matrix(d[features]), label = d[[target]] / d$Exposure,
+                weight = d$Exposure, categorical_feature = categories)
+  }
+  lgb.train(params, dataset(fit), nrounds = 3000,
+            valids = list(val = dataset(val)),
+            early_stopping_rounds = 100, verbose = -1)
+}
+
+params <- list(learning_rate = 0.05, num_leaves = 31, min_data_in_leaf = 500,
+               feature_fraction = 0.8, bagging_fraction = 0.8,
+               bagging_freq = 1, lambda_l2 = 1, seed = 1)
+
+gbm_freq <- train_gbm(fit, val, features, categories, "ClaimNb",
+                      c(params, objective = "poisson"))
+gbm_pp <- train_gbm(fit, val, features, categories, "Capped",
+                    c(params, objective = "tweedie",
+                      tweedie_variance_power = 1.5))
+tibble(GBM = c("Frequency", "Pure premium"),
+       Trees = c(gbm_freq$best_iter, gbm_pp$best_iter))
+```
+
+Early stopping keeps adding trees until the 10% validation slice stops improving: 364 trees for frequency and 68 for pure premium.
+
+The pure premium GBM uses a Tweedie objective, which suits data that is mostly zeros with a skewed positive tail.
+
+```{r}
+# Predictions on the test set (all per policy-year, claims capped at EUR 50k)
+gbm_train <- df |> filter(Set == "train")
+t <- df |> filter(Set == "test")
+
+# Calibrate the GBM to the training total, like the GLM
+gbm_total <- sum(predict(gbm_pp, as.matrix(gbm_train[features])) *
+                   gbm_train$Exposure)
+scale <- sum(gbm_train$Capped) / gbm_total
+
+t <- t |>
+  mutate(glm_freq = base_freq * apply_table(freq_rel, t),
+         glm_pp = PP / loading,         # take out the flat large-loss loading
+         gbm_freq = predict(gbm_freq, as.matrix(t[features])),
+         gbm_pp = scale * predict(gbm_pp, as.matrix(t[features])))
+```
+
+```{r}
+#| label: tbl-scores
+#| tbl-cap: "GLM and GBM compared on the test set (higher is better)"
+# Sort from lowest to highest predicted risk.
+# x = share of exposure, y = share of actual cost.
+lorenz <- function(actual, pred, weight) {
+  i <- order(pred)
+  tibble(x = c(0, cumsum(weight[i]) / sum(weight)),
+         y = c(0, cumsum(actual[i]) / sum(actual)))
+}
+
+# 1 - 2 x area under the Lorenz curve. 0 = random, higher = better.
+gini <- function(actual, pred, weight) {
+  curve <- lorenz(actual, pred, weight)
+  1 - sum(diff(curve$x) * (head(curve$y, -1) + tail(curve$y, -1)))
+}
+
+null_dev <- poisson_deviance(t$ClaimNb,
+                             t$Exposure * sum(t$ClaimNb) / sum(t$Exposure))
+score <- function(pred_freq, pred_pp) {
+  model_dev <- poisson_deviance(t$ClaimNb, pred_freq * t$Exposure)
+  round(c(1 - model_dev / null_dev,
+          gini(t$ClaimNb, pred_freq, t$Exposure),
+          gini(t$Capped, pred_pp, t$Exposure),
+          gini(t$ClaimCost, pred_pp, t$Exposure)), 3)
+}
+
+tibble(Measure = c("Frequency: share of deviance explained",
+                   "Frequency: Gini",
+                   "Pure premium: Gini (claims capped)",
+                   "Pure premium: Gini (claims not capped)"),
+       GLM = score(t$glm_freq, t$glm_pp),
+       GBM = score(t$gbm_freq, t$gbm_pp))
+```
+
+On the test set the GBM beats the GLM on every measure. It explains 6.6% of the frequency deviance against 5.0%, and its pure premium Gini is 0.361 against 0.324.
+
+The Gini measures how well a model ranks policies from low to high risk: 0 is random, and higher is better.
+
+```{r}
+#| label: tbl-gini-gain
+#| tbl-cap: "Gini gain of the GBM over the GLM, with a bootstrap interval"
+# Bootstrap the Gini gain of model A over model B (resample n times)
+gini_gain <- function(actual, pred_a, pred_b, weight, n = 200) {
+  gain <- function(i) {
+    gini(actual[i], pred_a[i], weight[i]) -
+      gini(actual[i], pred_b[i], weight[i])
+  }
+  set.seed(1)
+  rows <- length(actual)
+  gains <- replicate(n, gain(sample(rows, replace = TRUE)))
+  tibble(`Gini gain` = gain(1:rows),
+         `5th percentile` = quantile(gains, 0.05),
+         `95th percentile` = quantile(gains, 0.95)) |>
+    round(3)
+}
+
+gini_gain(t$Capped, t$gbm_pp, t$glm_pp, t$Exposure)
+```
+
+Across 200 bootstrap samples the GBM's gain stays between +0.023 and +0.051, so on this test set the gain is real and not noise.
+
+With a different random split the gain was smaller (+0.014), so cross-validation over several splits would be a better test.
+
+```{r}
+# Lorenz curves
+gini_glm <- gini(t$Capped, t$glm_pp, t$Exposure)
+gini_gbm <- gini(t$Capped, t$gbm_pp, t$Exposure)
+
+bind_rows(
+  lorenz(t$Capped, t$glm_pp, t$Exposure) |>
+    mutate(model = sprintf("GLM (Gini %.3f)", gini_glm)),
+  lorenz(t$Capped, t$gbm_pp, t$Exposure) |>
+    mutate(model = sprintf("GBM (Gini %.3f)", gini_gbm))) |>
+  mutate(model = fct_inorder(model)) |>
+  ggplot(aes(x, y, colour = model)) +
+  geom_line() +
+  geom_abline(linetype = "dashed", colour = "grey50") +
+  scale_colour_manual(values = c("steelblue", "darkorange")) +
+  labs(x = "Share of exposure (lowest to highest predicted risk)",
+       y = "Share of actual claim cost", colour = NULL,
+       title = "Lorenz curves on the test set (dashed line = random)")
+```
+
+Both curves bow well below the diagonal, so both models rank risk well. The GBM's curve sits a little lower.
+
+```{r}
+#| fig-width: 12
+#| fig-height: 4.5
+# Sort by a column, then cut into 10 groups of equal exposure
+deciles <- function(d, col) {
+  d |>
+    arrange({{ col }}) |>
+    mutate(share = cumsum(Exposure) / sum(Exposure),
+           group = pmin(floor(share * 10), 9) + 1)
+}
+
+# Lift charts: actual vs predicted cost per policy-year in each group
+lift <- function(d) {
+  d |>
+    deciles(pred) |>
+    group_by(model, group) |>
+    summarise(actual = sum(Capped) / sum(Exposure),
+              predicted = sum(pred * Exposure) / sum(Exposure),
+              .groups = "drop")
+}
+
+bind_rows(lift(mutate(t, model = "GLM lift chart", pred = glm_pp)),
+          lift(mutate(t, model = "GBM lift chart", pred = gbm_pp))) |>
+  mutate(model = fct_inorder(model)) |>
+  ggplot(aes(group)) +
+  geom_col(aes(y = actual, fill = "Actual")) +
+  geom_line(aes(y = predicted, colour = "Predicted")) +
+  geom_point(aes(y = predicted, colour = "Predicted")) +
+  facet_wrap(~model) +
+  scale_x_continuous(breaks = 1:10) +
+  scale_fill_manual(values = "grey80") +
+  scale_colour_manual(values = "steelblue") +
+  labs(x = "Decile of predicted risk (1 = lowest, 10 = highest)",
+       y = "Capped cost per policy-year (EUR)",
+       fill = NULL, colour = NULL)
+```
+
+In both lift charts the riskiest 10% of policies cost about 8 times as much as the safest 10%, and the predicted line follows the actual bars closely.
+
+```{r}
+# Double lift: sort by GBM / GLM, so the groups are where the models disagree
+d <- t |>
+  mutate(ratio = gbm_pp / glm_pp) |>
+  deciles(ratio)
+
+# Each group's cost per policy-year, divided by the overall average
+relative <- function(cost, exposure) {
+  (cost / exposure) / (sum(cost) / sum(exposure))
+}
+
+d |>
+  group_by(group) |>
+  summarise(actual = sum(Capped), GLM = sum(glm_pp * Exposure),
+            GBM = sum(gbm_pp * Exposure), Exposure = sum(Exposure)) |>
+  mutate(across(c(actual, GLM, GBM), \(x) relative(x, Exposure))) |>
+  pivot_longer(c(GLM, GBM), names_to = "model", values_to = "predicted") |>
+  mutate(model = fct_inorder(model)) |>
+  ggplot(aes(group)) +
+  geom_col(aes(y = actual, fill = "Actual"), position = "identity") +
+  geom_hline(yintercept = 1, linetype = "dashed", colour = "grey50") +
+  geom_line(aes(y = predicted, colour = model)) +
+  geom_point(aes(y = predicted, colour = model)) +
+  scale_x_continuous(breaks = 1:10) +
+  scale_fill_manual(values = "grey80") +
+  scale_colour_manual(values = c("steelblue", "darkorange")) +
+  labs(x = "Decile of GBM / GLM (1 = GBM lowest vs GLM, 10 = GBM highest)",
+       y = "Cost per policy-year / average",
+       fill = NULL, colour = NULL, title = "Double lift chart")
+```
+
+The double lift chart sorts policies by how much the GBM disagrees with the GLM.
+
+Where the GBM is much lower (group 1), actual cost is 0.83 times average: the GBM predicts 0.83 and the GLM 1.40, so the GLM overprices these policies.
+
+Where the GBM is much higher (group 10), actual cost is 1.70 times average: the GBM predicts 1.56 and the GLM only 0.96.
+
+```{r}
+#| label: tbl-profile
+#| tbl-cap: "Who is in each double lift group (1 = GBM lowest compared with the GLM, 10 = highest)"
+# Who are the policies in each double-lift group?
+# Off the claim-free bonus-malus path = had a recent claim
+ladder <- c(50, 51, 54, 57, 60, 64, 68, 72, 76, 80, 85, 90, 95, 100)
+
+d |>
+  group_by(Group = group) |>
+  summarise(
+    `Average age` = weighted.mean(DrivAge_raw, Exposure),
+    `Average bonus-malus` = weighted.mean(BonusMalus_raw, Exposure),
+    `Share off the bonus-malus ladder` =
+      weighted.mean(!BonusMalus_raw %in% ladder, Exposure),
+    `Average log density` = weighted.mean(LogDensity, Exposure)) |>
+  mutate(across(starts_with("Share"), \(x) round(x, 2)),
+         across(starts_with("Average"), \(x) round(x, 1)))
+```
+
+Group 1 drivers are younger (average age 42 against about 48) with a higher bonus-malus. They are mostly drivers moving down the bonus-malus ladder normally, and the GLM charges them for being young and again for their bonus-malus.
+
+In group 10, 18% of drivers are off the bonus-malus ladder (they had a recent claim) against 7% elsewhere, and they live in denser areas.
+
+Adding a driver age × bonus-malus interaction and a recent-claim flag to the GLM should capture most of what the GBM finds, while keeping a simple rating table.
+
+## Stage 7: Quote calculator
+
+```{r}
+#| label: tbl-quote1
+#| tbl-cap: "Experienced driver: how the pure premium builds up"
+# Stage 7
+# Price one policy: raw details -> bands -> relativities -> price
+get_quote <- function(policy, expense_ratio = 0.25, profit_margin = 0.05) {
+  bands <- band(policy) |>
+    mutate(across(everything(), as.character)) |>
+    pivot_longer(everything(), names_to = "factor", values_to = "band")
+
+  # Rates are filed rounded to 4 decimals
+  breakdown <- bands |>
+    left_join(rating, by = c("factor", "band")) |>
+    mutate(across(where(is.numeric), \(x) round(x, 4)),
+           premium = round(base_rate, 4) * cumprod(rel))
+
+  pure_premium <- last(breakdown$premium)
+  price <- pure_premium / (1 - expense_ratio - profit_margin)
+  list(breakdown = breakdown |>
+         mutate(across(where(is.numeric), \(x) round(x, 2))) |>
+         rename(`Running premium (EUR per year)` = premium) |>
+         show_table(),
+       price = tibble(Result = c("Pure premium", "Price"),
+                      `EUR per year` = c(pure_premium, price)) |>
+         knitr::kable(digits = 2, format.args = list(nsmall = 2)))
+}
+
+# Experienced driver with a clean record
+experienced <- get_quote(tibble(
+  DrivAge = 45, VehAge = 3, VehPower = 6, BonusMalus = 50, Area = "C",
+  VehBrand = "B1", VehGas = "Regular", Region = "Centre"))
+experienced$breakdown
+```
+
+```{r}
+#| label: tbl-price1
+#| tbl-cap: "Experienced driver: pure premium and price"
+experienced$price
+```
+
+```{r}
+#| label: tbl-quote2
+#| tbl-cap: "19-year-old driver: how the pure premium builds up"
+# 19-year-old with a new licence (bonus-malus 100) and a powerful diesel
+young <- get_quote(tibble(
+  DrivAge = 19, VehAge = 8, VehPower = 10, BonusMalus = 100, Area = "E",
+  VehBrand = "B3", VehGas = "Diesel", Region = "Rhone-Alpes"))
+young$breakdown
+```
+
+```{r}
+#| label: tbl-price2
+#| tbl-cap: "19-year-old driver: pure premium and price"
+young$price
+```
+
+The experienced driver is in every base band, so the pure premium is just the base rate, €108.29.
+
+Expenses (25%) and profit (5%) are a share of the price, so price = pure premium ÷ (1 − 0.25 − 0.05) = €154.70.
+
+The 19-year-old pays €2,484.76, 16 times as much, mostly because of bonus-malus (3.9 times) and driver age (1.9 times).
+
+```{r}
+# Save the rating table
+rating4 <- rating |> mutate(across(where(is.numeric), \(x) round(x, 4)))
+write_csv(rating4, "outputs/rating_table.csv")
+
+# Build the interactive web calculator from the same table
+by_factor <- split(rating4, fct_inorder(rating4$factor))
+page_data <- list(
+  base_rate = round(base_rate, 4), base_freq = round(base_freq, 5),
+  base = as.list(base), factors = factors,
+  table = map(by_factor, \(r) as.list(set_names(r$rel, r$band))),
+  detail = map(by_factor, \(r) set_names(map2(r$rel_freq, r$rel_sev, c),
+                                         r$band)))
+train <- policies |> filter(Set == "train")
+average_pp <- weighted.mean(train$PP, train$Exposure)
+
+read_file("src/quote_page_template.html") |>
+  str_replace_all(fixed("__RT__"),
+                  toJSON(page_data, auto_unbox = TRUE, digits = NA)) |>
+  str_replace_all(fixed("__AVG__"), sprintf("%.2f", average_pp)) |>
+  write_file("outputs/quote_calculator.html")
+```
+
+The rating table is saved to `outputs/rating_table.csv`, and the same table drives an interactive web calculator, `outputs/quote_calculator.html`.
+
+## Stage 8: Australian data (dataCar)
+
+To check that the approach works on other data, I rerun the same steps on Australian private motor policies from 2004-05 (dataCar).
+
+This data covers all claim types, and claim costs are only given as a total per policy. So severity is modelled as the average claim per policy, weighted by the number of claims.
+
+```{r}
+#| label: tbl-aus-portfolio
+#| tbl-cap: "Australian portfolio: policies, exposure and claims"
+# Stage 8
+aus <- read_parquet("data/ausprivauto0405.parquet")
+
+ages <- c("youngest people" = "Youngest", "young people" = "Young",
+          "working people" = "Working", "older work. people" = "Older working",
+          "old people" = "Old", "oldest people" = "Oldest")
+rare_bodies <- c("Bus", "Convertible", "Motorized caravan", "Roadster")
+
+aus <- aus |>
+  mutate(
+    DrivAge = factor(DrivAge, levels = names(ages), labels = ages),
+    VehAge = factor(VehAge, levels = c("youngest cars", "young cars",
+                                       "old cars", "oldest cars")),
+    # Vehicle value is in $10,000s
+    VehValue_b = cut(VehValue, c(-1, 1, 1.5, 2, 2.5, 3.5, 99),
+                     labels = c("<=10k", "10-15k", "15-20k", "20-25k",
+                                "25-35k", "35k+")),
+    VehBody = if_else(VehBody %in% rare_bodies, "Other", VehBody),
+    Part = parts$australia)
+aus_factors <- c("DrivAge", "VehAge", "VehValue_b", "VehBody", "Gender")
+
+aus_train <- aus |> filter(Part != "test")
+aus_test <- aus |> filter(Part == "test")
+
+aus |>
+  summarise(Policies = n(),
+            `Exposure (years)` = round(sum(Exposure)),
+            Claims = sum(ClaimNb),
+            `Claims per year` = round(sum(ClaimNb) / sum(Exposure), 3),
+            `Average claim (AUD)` = round(sum(ClaimAmount) / sum(ClaimNb)))
+```
+
+The claim frequency (0.155 a year) is about double the French figure, since it covers all claim types and not just third-party liability.
+
+```{r}
+#| label: tbl-aus-freq-tests
+#| tbl-cap: "Australian frequency GLM: how much worse the fit gets without each factor"
+# Frequency GLM
+aus_base <- base_bands(aus_train, aus_factors, "Exposure")
+aus_freq_data <- set_base(aus_train, aus_base)
+aus_freq_fit <- glm(ClaimNb ~ DrivAge + VehAge + VehValue_b + VehBody +
+                      Gender + offset(log(Exposure)),
+                    family = quasipoisson, data = aus_freq_data) |>
+  backward()
+tidy_tests(aus_freq_fit$tests) |> show_table()
+```
+
+```{r}
+#| label: tbl-aus-sev-tests
+#| tbl-cap: "Australian severity GLM: how much worse the fit gets without each factor"
+# Severity GLM: average claim per policy, capped at $15,000,
+# weighted by the number of claims
+aus_cap <- 15000
+with_claims <- aus_train |>
+  filter(ClaimNb > 0) |>
+  mutate(AvgClaim = pmin(ClaimAmount / ClaimNb, aus_cap))
+aus_loading <- sum(with_claims$ClaimAmount) /
+  sum(with_claims$AvgClaim * with_claims$ClaimNb)
+
+aus_sev_base <- base_bands(with_claims, aus_factors, "ClaimNb")
+aus_sev_data <- set_base(with_claims, aus_sev_base)
+aus_sev_fit <- glm(AvgClaim ~ DrivAge + VehAge + VehValue_b + VehBody + Gender,
+                   family = Gamma(link = "log"), data = aus_sev_data,
+                   weights = ClaimNb, epsilon = 1e-12) |>
+  backward()
+tidy_tests(aus_sev_fit$tests) |> show_table()
+```
+
+For frequency, driver age, vehicle value and body type are kept, while gender and vehicle age are dropped. For severity, only driver age and gender are kept.
+
+```{r}
+#| label: tbl-aus-base-rate
+#| tbl-cap: "Australian base rate"
+# Rating table: combine, re-base and calibrate exactly as for France
+aus_freq_rel <- relativities(aus_freq_fit$model, aus_train, "Exposure")
+aus_sev_rel <- relativities(aus_sev_fit$model, with_claims, "ClaimNb")
+aus_combined <- combine(aus_freq_rel, aus_sev_rel, aus_base)
+aus_rating <- aus_combined$table
+
+aus_base_freq <- exp(coef(aus_freq_fit$model)[["(Intercept)"]])
+aus_base_sev <- exp(coef(aus_sev_fit$model)[["(Intercept)"]]) *
+  aus_combined$rebase
+aus_base_rate <- aus_base_freq * aus_base_sev * aus_loading
+
+aus_predicted <- sum(aus_base_rate * apply_table(aus_rating, aus_train) *
+                       aus_train$Exposure)
+aus_base_rate <- aus_base_rate * sum(aus_train$ClaimAmount) / aus_predicted
+tibble(`Base rate (AUD per year)` = round(aus_base_rate, 2))
+```
+
+```{r}
+#| label: tbl-aus-rating
+#| tbl-cap: "The Australian rating table (base bands = 1)"
+aus_rating |>
+  mutate(across(where(is.numeric), \(x) round(x, 2))) |>
+  show_table()
+```
+
+The youngest drivers pay 1.74 times the base. Men claim no more often than women, but their claims cost 18% more. Coupes are 1.5 times sedans and utes 0.77 times.
+
+Using gender in pricing is allowed in Australia when it is backed by actuarial data, but it has been banned in the EU since December 2012.
+
+```{r}
+#| label: tbl-aus-gini
+#| tbl-cap: "Australian GLM and GBM compared on the test set"
+# GBM challenger: raw values, with the age groups as 0-5 to keep their order
+aus <- aus |>
+  mutate(Capped = pmin(ClaimAmount / pmax(ClaimNb, 1), aus_cap) * ClaimNb,
+         DrivAgeN = as.integer(DrivAge) - 1,
+         VehAgeN = as.integer(VehAge) - 1,
+         VehBodyC = as.integer(factor(VehBody)) - 1,
+         GenderC = as.integer(factor(Gender)) - 1)
+aus_features <- c("DrivAgeN", "VehAgeN", "VehValue", "VehBodyC", "GenderC")
+
+aus_params <- list(objective = "tweedie", tweedie_variance_power = 1.5,
+                   learning_rate = 0.03, num_leaves = 15,
+                   min_data_in_leaf = 300, feature_fraction = 0.8,
+                   lambda_l2 = 1, seed = 1)
+aus_gbm <- train_gbm(filter(aus, Part == "fit"), filter(aus, Part == "val"),
+                     aus_features, c("VehBodyC", "GenderC"), "Capped",
+                     aus_params)
+
+# Gini on the test set
+aus_test <- aus |> filter(Part == "test")
+aus_test <- aus_test |>
+  mutate(glm = aus_base_rate * apply_table(aus_rating, aus_test) / aus_loading,
+         gbm = predict(aus_gbm, as.matrix(aus_test[aus_features])))
+tibble(
+  `GLM Gini` = gini(aus_test$Capped, aus_test$glm, aus_test$Exposure),
+  `GBM Gini` = gini(aus_test$Capped, aus_test$gbm, aus_test$Exposure)) |>
+  round(3)
+```
+
+```{r}
+#| label: tbl-aus-gini-gain
+#| tbl-cap: "Australian data: Gini gain of the GBM over the GLM, with a bootstrap interval"
+gini_gain(aus_test$Capped, aus_test$gbm, aus_test$glm, aus_test$Exposure)
+```
+
+Both models rank risk far less well than in France (a Gini of 0.095 for the GLM against 0.324). The Australian data has no claims-history or location factor, and these were the two strongest French factors.
+
+The GBM's Gini is higher (0.134), but with only about 950 claims in the test set the bootstrap interval for the gain includes zero, so I would not conclude that it is better.
+
+## Conclusion
+
+**Findings**
+
+-   Bonus-malus is by far the strongest rating factor, with a 7.8 times spread between the best and worst bands.
+
+-   Once bonus-malus is in the model, driver age matters much less than the one-way charts suggest (1.2 times for drivers aged 18 to 20, against 3.2 times in the raw data).
+
+-   Only driver age, vehicle age and area explain claim size. The largest 0.3% of claims carry 30% of the cost, so they are capped and loaded for separately.
+
+-   The GLM rating table has a base rate of €108.29 a year and reproduces total claim cost on the training data.
+
+-   The GBM ranks risk better on the test set (Gini 0.361 against 0.324). The double lift chart shows the GLM overprices young drivers moving down the bonus-malus ladder and underprices drivers with a recent claim.
+
+**Limitations**
+
+-   The data is a public research dataset with no expense, competitor or retention data, so the loaded prices use assumed loadings.
+
+-   The large-loss loading is the same for every policy. A loading by segment, or a Pareto model for the tail, would be better.
+
+-   The relativities are not smoothed (bonus-malus 61-70 sits above 71-80).
+
+-   Model comparison used a single 80/20 split. The size of the GBM's advantage changes with the split, so cross-validation would be more reliable.
+
+-   The Australian data has no claims-history or location factor, which limits how well any model can rank risk.

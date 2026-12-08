@@ -1,0 +1,25 @@
+factor,level,freq_rel,sev_rel,rel
+DrivAge,Youngest,1.305,1.3362,1.7437
+DrivAge,Young,1.0979,1.0734,1.1785
+DrivAge,Working,1.0604,1.0428,1.1057
+DrivAge,Older working,1.0,1.0,1.0
+DrivAge,Old,0.8602,0.9555,0.8219
+DrivAge,Oldest,0.8319,0.9683,0.8055
+VehValue_b,<=10k,0.9095,1.0,0.9095
+VehValue_b,10-15k,1.0,1.0,1.0
+VehValue_b,15-20k,1.0604,1.0,1.0604
+VehValue_b,20-25k,1.1979,1.0,1.1979
+VehValue_b,25-35k,1.2292,1.0,1.2292
+VehValue_b,35k+,1.1919,1.0,1.1919
+VehBody,Coupe,1.5036,1.0,1.5036
+VehBody,Hardtop,1.015,1.0,1.015
+VehBody,Hatchback,0.9927,1.0,0.9927
+VehBody,Minibus,0.9107,1.0,0.9107
+VehBody,Other,1.3792,1.0,1.3792
+VehBody,Panel van,1.0417,1.0,1.0417
+VehBody,Sedan,1.0,1.0,1.0
+VehBody,Station wagon,0.9257,1.0,0.9257
+VehBody,Truck,0.8719,1.0,0.8719
+VehBody,Utility,0.7716,1.0,0.7716
+Gender,Female,1.0,1.0,1.0
+Gender,Male,1.0,1.181,1.181

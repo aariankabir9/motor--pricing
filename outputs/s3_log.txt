@@ -1,0 +1,37 @@
+Base bands: {'DrivAge': '40-49', 'VehAge': '1-5', 'VehPower': '6', 'BonusMalus': '50', 'Area': 'C', 'VehBrand': 'B1', 'VehGas': 'Regular', 'Region': 'Centre'}
+Base frequency 0.0507 claims/yr | dispersion 1.56 (above 1 = overdispersed, so quasi-Poisson standard errors)
+
+Drop-one tests (bigger deviance drop = more important factor):
+    factor  params deviance_drop p_value
+BonusMalus       7       4,224.6 0.0e+00
+   DrivAge       8         686.8 4.7e-90
+    VehAge       4         251.9 7.2e-34
+      Area       5         251.5 5.6e-33
+  VehBrand      10         194.9 5.1e-22
+    Region      14         130.7 5.6e-12
+  VehPower       6         102.5 3.1e-12
+    VehGas       1          96.2 4.0e-15
+
+GLM vs one-way relativities (selected):
+    factor   level   rel    lo    hi  one_way
+   DrivAge   18-20 1.204 1.063 1.363    3.218
+   DrivAge   21-22 0.858 0.761 0.967    2.166
+   DrivAge   23-25 0.689 0.627 0.757    1.589
+   DrivAge   26-29 0.577 0.535 0.623    1.119
+   DrivAge   30-39 0.691 0.657 0.728    0.929
+   DrivAge   40-49 1.000 1.000 1.000    1.000
+   DrivAge   50-59 1.009 0.960 1.061    0.939
+   DrivAge   60-69 0.933 0.874 0.996    0.826
+   DrivAge     70+ 0.980 0.909 1.055    0.797
+BonusMalus      50 1.000 1.000 1.000    1.000
+BonusMalus   51-55 1.380 1.281 1.487    1.261
+BonusMalus   56-60 1.796 1.675 1.926    1.586
+BonusMalus   61-70 2.593 2.447 2.748    2.297
+BonusMalus   71-80 2.427 2.279 2.584    2.035
+BonusMalus   81-90 2.562 2.372 2.767    2.162
+BonusMalus  91-100 3.933 3.661 4.226    3.466
+BonusMalus    101+ 7.816 7.163 8.528    6.842
+    VehGas  Diesel 1.158 1.117 1.201    1.138
+    VehGas Regular 1.000 1.000 1.000    1.000
+train: predicted claims 21,018 vs actual 21,018 | deviance explained 5.05%
+test: predicted claims 5,243 vs actual 5,387 | deviance explained 5.01%

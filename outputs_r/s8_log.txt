@@ -1,0 +1,52 @@
+# A tibble: 1 x 5
+  policies exposure claims frequency avg_claim
+     <int>    <dbl>  <int>     <dbl>     <dbl>
+1    67856   31801.   4937     0.155     1887.
+  drop Gender (p = 0.87)
+  drop VehAge (p = 0.47)
+[1] "DrivAge"    "VehValue_b" "VehBody"   
+ base_freq dispersion 
+    0.1537     1.4857 
+  drop VehValue_b (p = 0.67)
+[1] "DrivAge" "VehAge"  "VehBody" "Gender" 
+      cap   loading 
+15000.000     1.059 
+  base_rate calibration 
+    241.762       0.999 
+# A tibble: 28 x 5
+   factor     level         freq_rel sev_rel   rel
+   <chr>      <chr>            <dbl>   <dbl> <dbl>
+ 1 DrivAge    Youngest         1.26    1.39  1.76 
+ 2 DrivAge    Young            1.11    1.05  1.16 
+ 3 DrivAge    Working          1.03    1.06  1.09 
+ 4 DrivAge    Older working    1       1     1    
+ 5 DrivAge    Old              0.833   0.902 0.751
+ 6 DrivAge    Oldest           0.818   1.00  0.821
+ 7 VehValue_b <=10k            0.902   1     0.902
+ 8 VehValue_b 10-15k           1       1     1    
+ 9 VehValue_b 15-20k           1.07    1     1.07 
+10 VehValue_b 20-25k           1.19    1     1.19 
+11 VehValue_b 25-35k           1.17    1     1.17 
+12 VehValue_b 35k+             1.15    1     1.15 
+13 VehBody    Coupe            1.40    1.48  2.06 
+14 VehBody    Hardtop          1.05    1.10  1.15 
+15 VehBody    Hatchback        1.01    1.18  1.19 
+16 VehBody    Minibus          0.891   1.31  1.16 
+17 VehBody    Other            1.46    0.508 0.741
+18 VehBody    Panel van        0.887   0.663 0.588
+19 VehBody    Sedan            1       1     1    
+20 VehBody    Station wagon    0.97    1.04  1.00 
+21 VehBody    Truck            0.882   1.42  1.25 
+22 VehBody    Utility          0.773   1.19  0.918
+23 VehAge     youngest cars    1       0.868 0.868
+24 VehAge     young cars       1       0.946 0.946
+25 VehAge     old cars         1       1     1    
+26 VehAge     oldest cars      1       1.13  1.13 
+27 Gender     Female           1       1     1    
+28 Gender     Male             1       1.14  1.14 
+    trees       GLM       GBM gini_gain        5%       95% 
+   56.000     0.095     0.061    -0.034    -0.087     0.017 
+# A tibble: 1 x 4
+  predicted_claims actual_claims predicted_cost_m actual_cost_m
+             <dbl>         <int>            <dbl>         <dbl>
+1            1008.           952             1.90          1.77

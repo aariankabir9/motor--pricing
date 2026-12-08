@@ -1,0 +1,49 @@
+   DrivAge     VehAge   VehPower BonusMalus       Area   VehBrand     VehGas 
+   "40-49"      "1-5"        "6"       "50"        "C"       "B1"  "Regular" 
+    Region 
+  "Centre" 
+ base_freq dispersion 
+    0.0514     1.5132 
+Single term deletions
+
+Model:
+ClaimNb ~ DrivAge + VehAge + VehPower + BonusMalus + Area + VehBrand + 
+    VehGas + Region + offset(log(Exposure))
+           Df Deviance scaled dev.  Pr(>Chi)    
+DrivAge     8    71024      477.45 < 2.2e-16 ***
+VehAge      4    70558      169.36 < 2.2e-16 ***
+VehPower    6    70393       60.50 3.554e-11 ***
+BonusMalus  7    74587     2831.87 < 2.2e-16 ***
+Area        5    70537      155.55 < 2.2e-16 ***
+VehBrand   10    70512      138.59 < 2.2e-16 ***
+VehGas      1    70409       70.97 < 2.2e-16 ***
+Region     14    70444       93.76 7.348e-14 ***
+---
+Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+# A tibble: 19 x 6
+   factor     level     rel    lo    hi one_way
+   <chr>      <chr>   <dbl> <dbl> <dbl>   <dbl>
+ 1 DrivAge    18-20   1.18  1.04  1.33    3.17 
+ 2 DrivAge    21-22   0.869 0.773 0.977   2.21 
+ 3 DrivAge    23-25   0.683 0.622 0.749   1.58 
+ 4 DrivAge    26-29   0.578 0.537 0.623   1.13 
+ 5 DrivAge    30-39   0.682 0.649 0.718   0.924
+ 6 DrivAge    40-49   1     1     1       1    
+ 7 DrivAge    50-59   1.02  0.969 1.07    0.944
+ 8 DrivAge    60-69   0.94  0.882 1.00    0.83 
+ 9 DrivAge    70+     1     0.93  1.08    0.812
+10 BonusMalus 50      1     1     1       1    
+11 BonusMalus 51-55   1.43  1.33  1.53    1.30 
+12 BonusMalus 56-60   1.84  1.72  1.97    1.62 
+13 BonusMalus 61-70   2.62  2.48  2.78    2.31 
+14 BonusMalus 71-80   2.46  2.31  2.61    2.04 
+15 BonusMalus 81-90   2.63  2.44  2.83    2.20 
+16 BonusMalus 91-100  3.99  3.72  4.28    3.46 
+17 BonusMalus 101+    7.83  7.18  8.53    6.82 
+18 VehGas     Diesel  1.17  1.13  1.21    1.15 
+19 VehGas     Regular 1     1     1       1    
+# A tibble: 2 x 4
+  Set   predicted_claims actual_claims deviance_explained
+  <chr>            <dbl>         <dbl>              <dbl>
+1 test             5289.          5290             0.0491
+2 train           21115.         21115             0.0507

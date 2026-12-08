@@ -1,0 +1,22 @@
+{
+ "base_rate": 250.9955094020342,
+ "loading": 1.054307904523407,
+ "cap": 15000,
+ "freq_factors": [
+  "DrivAge",
+  "VehValue_b",
+  "VehBody"
+ ],
+ "sev_factors": [
+  "DrivAge",
+  "Gender"
+ ],
+ "gini": {
+  "glm": 0.09544015258859484,
+  "gbm": 0.13417109484449052
+ },
+ "gini_diff_ci": [
+  -0.0015223978797397817,
+  0.08544119858349884
+ ]
+}

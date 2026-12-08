@@ -1,0 +1,25 @@
+=== Experienced driver, clean record ===
+Base rate EUR 108.29
+  DrivAge    40-49        freq x1.000  sev x1.000  = x1.000      +0.00  -> EUR 108.29
+  VehAge     1-5          freq x1.000  sev x1.000  = x1.000      +0.00  -> EUR 108.29
+  VehPower   6            freq x1.000  sev x1.000  = x1.000      +0.00  -> EUR 108.29
+  BonusMalus 50           freq x1.000  sev x1.000  = x1.000      +0.00  -> EUR 108.29
+  Area       C            freq x1.000  sev x1.000  = x1.000      +0.00  -> EUR 108.29
+  VehBrand   B1           freq x1.000  sev x1.000  = x1.000      +0.00  -> EUR 108.29
+  VehGas     Regular      freq x1.000  sev x1.000  = x1.000      +0.00  -> EUR 108.29
+  Region     Centre       freq x1.000  sev x1.000  = x1.000      +0.00  -> EUR 108.29
+Pure premium EUR 108.29 -> price EUR 154.70 (expenses 25%, profit 5%)
+
+=== 19-year-old, new licence (BM 100), powerful diesel, Rhone-Alpes ===
+Base rate EUR 108.29
+  DrivAge    18-20        freq x1.204  sev x1.596  = x1.921     +99.70  -> EUR 207.99
+  VehAge     6-12         freq x0.989  sev x0.951  = x0.941     -12.23  -> EUR 195.76
+  VehPower   9-10         freq x1.142  sev x1.000  = x1.142     +27.76  -> EUR 223.52
+  BonusMalus 91-100       freq x3.933  sev x1.000  = x3.933    +655.64  -> EUR 879.17
+  Area       E            freq x1.241  sev x1.072  = x1.330    +289.86  -> EUR 1,169.03
+  VehBrand   B3           freq x1.047  sev x1.000  = x1.047     +55.29  -> EUR 1,224.32
+  VehGas     Diesel       freq x1.158  sev x1.000  = x1.158    +193.69  -> EUR 1,418.01
+  Region     Rhone-Alpes  freq x1.227  sev x1.000  = x1.227    +321.32  -> EUR 1,739.33
+Pure premium EUR 1,739.33 -> price EUR 2,484.76 (expenses 25%, profit 5%)
+
+Wrote outputs/quote_calculator.html (average pure premium EUR 166.03)
