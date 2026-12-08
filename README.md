@@ -9,6 +9,8 @@ done in both Python and R.
 - France: freMTPL2, 678k policies
 - Australia: dataCar, 68k policies
 
+[Try the live quote calculator](https://aariankabir9.github.io/motor--pricing/outputs/quote_calculator.html)
+
 ## What I found
 
 | Test set results (20% of policies) | GLM | GBM (LightGBM) |
@@ -57,9 +59,10 @@ quarto render motor_pricing_R.qmd
 The finished report is saved in the same folder. If you get an HTML file and want a PDF, add `--to typst` to the end.
 In VS Code you can also use the Preview button in the Quarto extension.
 
-## Try the quote calculator
+## Quote calculator
 
-Open `outputs/quote_calculator.html` in your browser. You don't need Python or R for this.
+Open the [live version](https://aariankabir9.github.io/motor--pricing/outputs/quote_calculator.html), or download `outputs/quote_calculator.html` and open it in your browser.
+You don't need Python or R for this.
 
 Both reports rebuild the page from `src/quote_page_template.html`. YBM Insurance, the company on the page, is made up.
 
